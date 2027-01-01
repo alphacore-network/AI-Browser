@@ -11,13 +11,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Iterable
 from concurrent.futures import Future
+from dataclasses import dataclass, field
+import ipaddress
 import os
+import secrets
 import socket
 import ssl
 import struct
 import threading
 import time
+from typing import Any
 from urllib.parse import urlsplit
 
 import psutil
@@ -87,6 +92,7 @@ class _LocalClients:
     def __init__(self):
         self.owner = psutil.Process()
         self.network = None
+        self.extra_pids: set[int] = set()
         self._check: asyncio.Lock | None = None
         self._waiting = {}
 
@@ -117,11 +123,21 @@ class _LocalClients:
         return peers
 
     def _peers(self, *, refresh: bool = False) -> set:
-        if not self.owner.is_running():
+        procs: list[psutil.Process | None] = []
+        if self.owner.is_running():
+            if self.owner.pid != os.getpid() and (refresh or not self.network or not self.network.is_running()):
+                self.network = self._find_network_service()
+            procs.extend([self.network, self.owner] if self.network else [self.owner])
+        for pid in list(self.extra_pids):
+            try:
+                proc = psutil.Process(pid)
+                if proc.is_running():
+                    procs.append(proc)
+                    procs.extend(proc.children(recursive=True))
+            except (psutil.Error, OSError):
+                continue
+        if not procs:
             return set()
-        if self.owner.pid != os.getpid() and (refresh or not self.network or not self.network.is_running()):
-            self.network = self._find_network_service()
-        procs = [self.network, self.owner] if self.network else [self.owner]
         return self._collect_peers(procs)
 
     async def permits(self, writer: asyncio.StreamWriter) -> bool:
@@ -878,6 +894,10 @@ class ProxyBridge:
             raise ProxyBridgeError("无法确认本地代理桥的浏览器进程") from exc
         self._clients = clients
 
+    def bind_client_pids(self, pids: Iterable[int]) -> None:
+        """Permit additional local client PIDs (e.g. Go IPGuard sidecar) alongside owner."""
+        self._clients.extra_pids = {int(pid) for pid in pids if int(pid) > 0}
+
     def start(self) -> "ProxyBridge":
         ready: Future[int] = Future()
         loop = asyncio.new_event_loop()
@@ -1097,3 +1117,217 @@ class ProxyBridge:
                     loop.call_soon_threadsafe(loop.stop)
         if thread is not None:
             thread.join(timeout=2.0)
+
+
+_NON_PUBLIC_IPV4_NETS = (
+    ipaddress.IPv4Network("0.0.0.0/8"),
+    ipaddress.IPv4Network("100.64.0.0/10"),
+    ipaddress.IPv4Network("192.0.0.0/24"),
+    ipaddress.IPv4Network("192.0.2.0/24"),
+    ipaddress.IPv4Network("198.18.0.0/15"),
+    ipaddress.IPv4Network("198.51.100.0/24"),
+    ipaddress.IPv4Network("203.0.113.0/24"),
+    ipaddress.IPv4Network("240.0.0.0/4"),
+)
+
+
+def is_public_ipv4_host(host: str | None) -> bool:
+    """Return True iff *host* is a canonical global public IPv4 literal matching Go PublicIP()."""
+    raw = str(host or "").strip()
+    if not raw:
+        return False
+    try:
+        addr = ipaddress.IPv4Address(raw)
+    except ValueError:
+        return False
+    if str(addr) != raw:
+        return False
+    if (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_unspecified
+        or addr.is_reserved
+    ):
+        return False
+    return not any(addr in net for net in _NON_PUBLIC_IPV4_NETS)
+
+
+def mode_label(
+    proxy: dict[str, Any],
+    *,
+    relay_mode: str | None = None,
+    relay_url: str | None = None,
+    relay_proxy_id: str | None = None,
+) -> str:
+    """Classify a proxy as ``'direct'`` or ``'bridged_relay'`` for IPGuard transport routing."""
+    proto = str(proxy.get("protocol") or "http").strip().lower()
+    host = str(proxy.get("host") or "").strip()
+    port = int(proxy.get("port") or 0)
+
+    if proto in ("socks5-tls", "ssh"):
+        return "bridged_relay"
+    if not is_public_ipv4_host(host):
+        return "bridged_relay"
+    if bool(proxy.get("auto_refresh")) or bool(str(proxy.get("refresh_url") or "").strip()):
+        return "bridged_relay"
+    if proxy_settings.socks5_preproxy_port(proto, host) is not None:
+        return "bridged_relay"
+
+    eff_mode, eff_relay_cfg, relay_source = proxy_settings.resolve_proxy_relay_config(
+        proxy if proxy.get("id") else None,
+        relay_mode_override=relay_mode if relay_mode is not None else proxy.get("relay_mode"),
+        relay_url_override=relay_url,
+        relay_proxy_id_override=relay_proxy_id,
+    )
+    if eff_mode == "always":
+        return "bridged_relay"
+    if eff_mode == "auto" and eff_relay_cfg is not None:
+        if relay_source in ("proxy_node", "proxy_custom", "custom", "system") and proxy_settings.can_relay_target(
+            host, port, eff_relay_cfg
+        ):
+            return "bridged_relay"
+    return "direct"
+
+
+@dataclass
+class ManagedRelayHandle:
+    """Live managed local HTTP relay registered for Go Sidecar or external loopback consumers."""
+
+    relay_id: str
+    proxy_id: str
+    bridge: ProxyBridge
+    port: int
+    url: str
+    mode: str = "bridged_relay"
+    created_at: float = field(default_factory=time.monotonic)
+    run_ids: set[str] = field(default_factory=set)
+    _closed: bool = False
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.bridge.close()
+        finally:
+            unregister_managed_relay(self.relay_id)
+
+
+_MANAGED_RELAY_LOCK = threading.Lock()
+_MANAGED_RELAYS: dict[str, ManagedRelayHandle] = {}
+_MAX_MANAGED_RELAYS = 128
+
+
+def register_managed_relay(
+    proxy_cfg: dict[str, Any],
+    *,
+    proxy_id: str = "",
+    allowed_pids: Iterable[int] | None = None,
+    relay_mode: str = "auto",
+    relay_url: str | None = None,
+    relay_config: dict[str, Any] | None = None,
+    allow_local_relay: bool = False,
+) -> ManagedRelayHandle:
+    """Start and register a local ProxyBridge HTTP tunnel and return its ManagedRelayHandle."""
+    bridge = ProxyBridge(
+        proxy_cfg,
+        relay_mode=relay_mode,
+        relay_url=relay_url,
+        relay_config=relay_config,
+        allow_local_relay=allow_local_relay,
+    )
+    if allowed_pids is not None:
+        bridge.bind_client_pids(allowed_pids)
+    bridge.start()
+    relay_id = f"mr_{secrets.token_hex(6)}"
+    handle = ManagedRelayHandle(
+        relay_id=relay_id,
+        proxy_id=str(proxy_id or ""),
+        bridge=bridge,
+        port=int(bridge.port),
+        url=bridge.url,
+        mode="bridged_relay",
+    )
+    evict: list[ManagedRelayHandle] = []
+    with _MANAGED_RELAY_LOCK:
+        _MANAGED_RELAYS[relay_id] = handle
+        if len(_MANAGED_RELAYS) > _MAX_MANAGED_RELAYS:
+            now = time.monotonic()
+            for rid, item in list(_MANAGED_RELAYS.items()):
+                if rid == relay_id:
+                    continue
+                if item.run_ids and not item._closed:
+                    continue
+                if item._closed or (now - item.created_at) > 3600.0 or len(_MANAGED_RELAYS) > _MAX_MANAGED_RELAYS:
+                    _MANAGED_RELAYS.pop(rid, None)
+                    evict.append(item)
+                    if len(_MANAGED_RELAYS) <= _MAX_MANAGED_RELAYS:
+                        break
+    for item in evict:
+        try:
+            item.bridge.close()
+        except Exception:  # noqa: BLE001
+            pass
+    return handle
+
+
+def bind_managed_relay_to_run(relay_id: str, run_id: str) -> bool:
+    """Associate a live managed relay handle with an active Go IPGuard run_id."""
+    if not relay_id or not run_id:
+        return False
+    with _MANAGED_RELAY_LOCK:
+        handle = _MANAGED_RELAYS.get(relay_id)
+        if handle is None or handle._closed:
+            return False
+        handle.run_ids.add(str(run_id))
+        return True
+
+
+def release_managed_relays_for_run(run_id: str) -> int:
+    """Release (and close when no other run references it) relays bound to ``run_id``."""
+    if not run_id:
+        return 0
+    to_close: list[ManagedRelayHandle] = []
+    with _MANAGED_RELAY_LOCK:
+        for rid, handle in list(_MANAGED_RELAYS.items()):
+            if run_id in handle.run_ids:
+                handle.run_ids.discard(run_id)
+                if not handle.run_ids:
+                    _MANAGED_RELAYS.pop(rid, None)
+                    to_close.append(handle)
+    for handle in to_close:
+        try:
+            handle.close()
+        except Exception:  # noqa: BLE001
+            pass
+    return len(to_close)
+
+
+def get_managed_relay(relay_id: str) -> ManagedRelayHandle | None:
+    with _MANAGED_RELAY_LOCK:
+        return _MANAGED_RELAYS.get(relay_id)
+
+
+def list_managed_relays() -> list[ManagedRelayHandle]:
+    with _MANAGED_RELAY_LOCK:
+        return list(_MANAGED_RELAYS.values())
+
+
+def unregister_managed_relay(relay_id: str) -> ManagedRelayHandle | None:
+    with _MANAGED_RELAY_LOCK:
+        return _MANAGED_RELAYS.pop(relay_id, None)
+
+
+def close_all_managed_relays() -> int:
+    with _MANAGED_RELAY_LOCK:
+        items = list(_MANAGED_RELAYS.values())
+        _MANAGED_RELAYS.clear()
+    for item in items:
+        item._closed = True
+        try:
+            item.bridge.close()
+        except Exception:  # noqa: BLE001
+            pass
+    return len(items)

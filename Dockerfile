@@ -1,3 +1,15 @@
+FROM golang:1.27.5-alpine AS ipguard-builder
+
+WORKDIR /src/ipguard
+COPY ipguard/go.mod ipguard/go.sum ./
+RUN go mod download
+COPY ipguard/ ./
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-w -s" -o /out/ipguard-engine ./cmd/ipguard-engine
+
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
@@ -5,7 +17,8 @@ ENV PYTHONUNBUFFERED=1 \
     MOLTSKIN_DATA_DIR=/app/data \
     MOLTSKIN_HEADLESS=1 \
     MOLTSKIN_OPEN_MANAGER=0 \
-    MOLTSKIN_HOST=127.0.0.1
+    MOLTSKIN_HOST=127.0.0.1 \
+    IPGUARD_BINARY=/app/bin/ipguard-engine
 
 WORKDIR /app
 
@@ -22,6 +35,8 @@ COPY requirements.txt /app/requirements.txt
 RUN pip install -r /app/requirements.txt
 
 COPY . /app
+COPY --from=ipguard-builder /out/ipguard-engine /app/bin/ipguard-engine
+RUN chmod +x /app/bin/ipguard-engine
 
 EXPOSE 8765
 VOLUME ["/app/data"]

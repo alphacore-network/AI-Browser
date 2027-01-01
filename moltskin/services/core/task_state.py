@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import logging
 import os
 from pathlib import Path
+import shutil
 from typing import Any
 
 from moltskin._platforms import current as host_platform
@@ -133,8 +135,185 @@ def recover_interrupted(*, markers_only: bool = False) -> None:
                     (now, json.dumps({"summary": "上次执行中断，请核对后再启用"}, ensure_ascii=False),
                      row["id"], row["version"], row["run_owner"]),
                 )
+            _recover_registration_and_ip_leases(conn, now)
     for marker in processed:
         try:
             marker.unlink(missing_ok=True)
         except OSError:
             _log.warning("Failed to remove completed review marker %s", marker.name)
+
+
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def _recover_registration_and_ip_leases(conn, now_iso: str) -> None:
+    """Recover interrupted registration tasks/attempts, IP leases, and orphan draft profiles."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    now_dt = datetime.now(timezone.utc)
+    cd_row = conn.execute("SELECT value FROM settings WHERE key='ipguard_quarantine_cooldown_sec'").fetchone()
+    try:
+        cooldown_sec = max(1, int(json.loads(cd_row[0]))) if cd_row else 86400
+    except (TypeError, ValueError, json.JSONDecodeError):
+        cooldown_sec = 86400
+    cooldown_until = (now_dt + timedelta(seconds=cooldown_sec)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    try:
+        from . import reg_orchestrator
+        active_attempt_ids = reg_orchestrator.active_attempt_ids()
+        active_task_ids = reg_orchestrator.active_task_ids()
+    except Exception:  # noqa: BLE001
+        active_attempt_ids = set()
+        active_task_ids = set()
+
+    recovered_task_failures: dict[str, int] = {}
+    orphan_dirs: list[Path] = []
+
+    if "reg_attempts" in tables:
+        stale_attempts = conn.execute(
+            "SELECT * FROM reg_attempts WHERE status IN ('queued','preflight','running','awaiting_takeover')"
+        ).fetchall()
+        for att in stale_attempts:
+            att_id = str(att["id"])
+            if att_id in active_attempt_ids:
+                continue
+            tid = str(att["task_id"])
+            att_target_reached = int(att["target_reached"] or 0)
+            conn.execute(
+                "UPDATE reg_attempts "
+                "SET status='failed', "
+                "    attribution_code=COALESCE(NULLIF(attribution_code,''), 'CRASH_INTERRUPTED'), "
+                "    error_message=COALESCE(NULLIF(error_message,''), '服务重启或异常中断'), "
+                "    finished_at=COALESCE(finished_at, ?), "
+                "    updated_at=? "
+                "WHERE id=?",
+                (now_iso, now_iso, att_id),
+            )
+            recovered_task_failures[tid] = recovered_task_failures.get(tid, 0) + 1
+
+            if "reg_takeovers" in tables:
+                conn.execute(
+                    "UPDATE reg_takeovers SET status='timeout', resolved_at=COALESCE(resolved_at, ?) "
+                    "WHERE attempt_id=? AND status='pending'",
+                    (now_iso, att_id),
+                )
+
+            exit_ip = str(att["exit_ip"] or "").strip()
+            if exit_ip and "ip_registry_ledger" in tables:
+                led = conn.execute(
+                    "SELECT status, target_reached FROM ip_registry_ledger WHERE exit_ip=?",
+                    (exit_ip,),
+                ).fetchone()
+                if led is not None and led["status"] == "leased":
+                    reached = bool(att_target_reached == 1 or int(led["target_reached"] or 0) == 1)
+                    if reached:
+                        conn.execute(
+                            "UPDATE ip_registry_ledger "
+                            "SET status='quarantined', lease_token='', lease_profile_id='', "
+                            "    lease_task_id='', lease_platform='', lease_expires_at=NULL, "
+                            "    target_reached=1, cooldown_until=?, quarantine_reason='crash_interrupted', "
+                            "    attribution_code='CRASH_INTERRUPTED', updated_at=? "
+                            "WHERE exit_ip=? AND status='leased'",
+                            (cooldown_until, now_iso, exit_ip),
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE ip_registry_ledger "
+                            "SET status='available', lease_token='', lease_profile_id='', "
+                            "    lease_task_id='', lease_platform='', lease_expires_at=NULL, "
+                            "    target_reached=0, updated_at=? "
+                            "WHERE exit_ip=? AND status='leased'",
+                            (now_iso, exit_ip),
+                        )
+
+            if att["email_id"] and "reg_emails" in tables:
+                conn.execute(
+                    "UPDATE reg_emails SET status='available', bound_profile_id='', bound_platform='', updated_at=? "
+                    "WHERE id=? AND status='leased'",
+                    (now_iso, att["email_id"]),
+                )
+            if att["phone_id"] and "reg_phones" in tables:
+                conn.execute(
+                    "UPDATE reg_phones SET status='available', bound_profile_id='', bound_platform='', updated_at=? "
+                    "WHERE id=? AND status='leased'",
+                    (now_iso, att["phone_id"]),
+                )
+
+            pid = str(att["profile_id"] or "").strip()
+            if pid:
+                prof = conn.execute("SELECT id, status, user_data_dir FROM profiles WHERE id=?", (pid,)).fetchone()
+                has_active_sess = bool(
+                    conn.execute(
+                        "SELECT 1 FROM sessions WHERE profile_id=? AND state IN ('starting','running','stopping')",
+                        (pid,),
+                    ).fetchone()
+                )
+                is_locked = bool(
+                    "ip_registry_ledger" in tables
+                    and conn.execute(
+                        "SELECT 1 FROM ip_registry_ledger WHERE locked_profile_id=? AND status='locked_permanent'",
+                        (pid,),
+                    ).fetchone()
+                )
+                if prof is not None and prof["status"] == "draft" and not has_active_sess and not is_locked:
+                    conn.execute("DELETE FROM profiles WHERE id=? AND status='draft'", (pid,))
+                    if prof["user_data_dir"]:
+                        orphan_dirs.append(Path(prof["user_data_dir"]))
+
+    if "reg_tasks" in tables:
+        for row in conn.execute("SELECT id FROM reg_tasks WHERE status IN ('queued','running')").fetchall():
+            tid = str(row["id"])
+            if tid in active_task_ids:
+                continue
+            inc = recovered_task_failures.get(tid, 0)
+            conn.execute(
+                "UPDATE reg_tasks SET status='failed', failed_count=failed_count+?, updated_at=? WHERE id=?",
+                (inc, now_iso, tid),
+            )
+
+    if "ip_registry_ledger" in tables:
+        for led in conn.execute(
+            "SELECT exit_ip, lease_expires_at, target_reached FROM ip_registry_ledger WHERE status='leased'"
+        ).fetchall():
+            exp_dt = _parse_iso_utc(led["lease_expires_at"])
+            if exp_dt is None or exp_dt > now_dt:
+                continue
+            if int(led["target_reached"] or 0) == 1:
+                conn.execute(
+                    "UPDATE ip_registry_ledger "
+                    "SET status='quarantined', lease_token='', lease_profile_id='', "
+                    "    lease_task_id='', lease_platform='', lease_expires_at=NULL, "
+                    "    cooldown_until=?, quarantine_reason=COALESCE(NULLIF(quarantine_reason,''), 'crash_interrupted'), "
+                    "    attribution_code=COALESCE(NULLIF(attribution_code,''), 'CRASH_INTERRUPTED'), updated_at=? "
+                    "WHERE exit_ip=? AND status='leased'",
+                    (cooldown_until, now_iso, led["exit_ip"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE ip_registry_ledger "
+                    "SET status='available', lease_token='', lease_profile_id='', "
+                    "    lease_task_id='', lease_platform='', lease_expires_at=NULL, "
+                    "    target_reached=0, updated_at=? "
+                    "WHERE exit_ip=? AND status='leased'",
+                    (now_iso, led["exit_ip"]),
+                )
+
+    profiles_root = config.PROFILES_DIR.resolve()
+    for d in orphan_dirs:
+        try:
+            resolved = d.resolve()
+            if resolved != profiles_root and profiles_root in resolved.parents and resolved.exists():
+                shutil.rmtree(resolved, ignore_errors=True)
+        except OSError:
+            pass

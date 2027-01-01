@@ -280,6 +280,8 @@
               <option value="all">全部状态</option><option value="ok">可用</option><option value="slow">较慢</option><option value="failed">不可用</option><option value="unchecked">未检测</option>
             </select>
             <button class="btn icon" id="refreshProxies" type="button" title="刷新列表" aria-label="刷新代理列表"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+            <button class="btn small" id="proxySubnetToggle" type="button" aria-pressed="false" title="按 /24 网段分组展示并统计分布"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg><span>/24 网段</span></button>
+            <span class="ipg-sidecar-pill" id="ipguardSidecarPill" title="IPGuard 深度检测引擎状态">IPGuard · 待检测</span>
             <div class="proxy-list-actions">
               <span id="proxyResultCount" role="status"></span>
               <select class="select" id="proxyBatchChannel" aria-label="选择 IP 检测渠道" title="选择检测代理时使用的 IP 归属地渠道" style="height:32px;font-size:12px;width:auto;padding-inline:8px 26px">
@@ -293,11 +295,16 @@
             </div>
           </div>
           <div class="proxy-group-pills" id="proxyGroupPills" hidden></div>
+          <div class="ipg-subnet-bar" id="proxySubnetBar" hidden></div>
           <div class="batch-bar proxy-batch-bar" id="proxyBatchBar" hidden>
             <span>已选 <b id="proxySelCount">0</b> 条代理</span>
             <div class="spacer"></div>
             <button class="btn small" type="button" id="proxyBatchGroupBtn"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg>批量改分组</button>
             <button class="btn small" type="button" id="proxyBatchCheckBtn"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg>批量检测</button>
+            <button class="btn small" type="button" id="proxyBatchL1Btn">L1 探活</button>
+            <button class="btn small" type="button" id="proxyBatchL2Btn">L2 网段</button>
+            <button class="btn small" type="button" id="proxyBatchL3Btn">L3 声誉</button>
+            <button class="btn small primary" type="button" id="proxyBatchOverviewBtn">IPGuard 深度评估</button>
             <button class="btn small ghost" type="button" id="proxyBatchClearBtn">取消选择</button>
           </div>
           <div class="proxy-table-wrap">
@@ -343,6 +350,39 @@
           </div>
         </div>
       </div>
+
+      <dialog class="mask" id="proxyEvidenceDrawer" aria-labelledby="peDrawerTitle">
+        <div class="modal ipg-evidence-modal">
+          <div class="head">
+            <div class="ipg-drawer-head-copy">
+              <span id="peDrawerTitle">IPGuard 深度评估报告</span>
+              <span class="muted ipg-drawer-meta" id="peDrawerMeta"></span>
+            </div>
+            <button class="x" id="peDrawerClose" type="button" data-close="proxyEvidenceDrawer" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="body single ipg-drawer-body">
+            <div class="ipg-drawer-summary" id="peDrawerSummary"></div>
+            <section class="ipg-drawer-sec">
+              <h4>五维评估明细</h4>
+              <div class="ipg-dims-grid" id="peDrawerDims"></div>
+            </section>
+            <section class="ipg-drawer-sec">
+              <h4>平台风控与指纹连通矩阵</h4>
+              <div class="ipg-platforms-grid" id="peDrawerPlatforms"></div>
+            </section>
+            <section class="ipg-drawer-sec">
+              <h4>真实内核取证截图</h4>
+              <div class="ipg-artifacts-grid" id="peDrawerArtifacts"></div>
+            </section>
+          </div>
+          <div class="foot">
+            <button type="button" class="btn" id="peDrawerRecheckBtn"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>全量复测</button>
+            <div class="spacer"></div>
+            <button type="button" class="btn" id="peDrawerRejectBtn">标记拒绝</button>
+            <button type="button" class="btn primary" id="peDrawerAcceptBtn">确认通过</button>
+          </div>
+        </div>
+      </dialog>
     </section>
 
     <!-- ============ 回收站 ============ -->

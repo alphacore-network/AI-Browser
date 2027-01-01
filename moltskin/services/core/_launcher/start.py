@@ -40,11 +40,24 @@ from .lifecycle import (
 )
 
 
-def launch(profile_id: str, actor: str = "local", *, background: bool = False, temporary_headless: bool = False) -> dict:
+def launch(
+    profile_id: str,
+    actor: str = "local",
+    *,
+    background: bool = False,
+    temporary_headless: bool = False,
+    registration_mode: bool = False,
+) -> dict:
     pending = _PendingLaunch()
     try:
-        return _launch_impl(profile_id, actor=actor, background=background, pending=pending,
-                            temporary_headless=temporary_headless)
+        return _launch_impl(
+            profile_id,
+            actor=actor,
+            background=background,
+            pending=pending,
+            temporary_headless=temporary_headless,
+            registration_mode=registration_mode,
+        )
     except BaseException:
         try:
             pending.abort(profile_id)
@@ -53,7 +66,7 @@ def launch(profile_id: str, actor: str = "local", *, background: bool = False, t
         raise
 
 
-def _launch_inputs(profile_id: str):
+def _launch_inputs(profile_id: str, *, registration_mode: bool = False):
     session_alive = _facade("_session_alive", _session_alive)
     recover_exit = _facade("_recover_exit", _recover_exit)
     with db.session() as conn:
@@ -97,9 +110,16 @@ def _launch_inputs(profile_id: str):
             except ValueError as exc:
                 raise LaunchError("PROXY_CREDENTIAL", str(exc), 422) from exc
 
-        from .. import ai_web_ops, ecommerce_ops
+        from .. import ai_web_ops, ecommerce_ops, ipguard_gate
         ecommerce_ops.check_pre_launch_store_guard(conn, profile, proxy)
         ai_web_ops.check_pre_launch_ai_guard(conn, profile, proxy)
+        ipguard_gate.check_pre_launch_ip_gate(
+            conn,
+            profile,
+            proxy,
+            registration_mode=registration_mode,
+            update_launch_timestamp=False,
+        )
         return profile, profile_dir, planned_ext_ids, window_seq, proxy
 
 
@@ -110,8 +130,9 @@ def _launch_impl(
     background: bool = False,
     pending: _PendingLaunch,
     temporary_headless: bool = False,
+    registration_mode: bool = False,
 ) -> dict:
-    from .. import ai_web_ops, backup as backup_store, ecommerce_ops, team_sync
+    from .. import ai_web_ops, backup as backup_store, ecommerce_ops, ipguard_gate, team_sync
 
     close_bridge = _facade("_close_bridge", _close_bridge)
     finish_session = _facade("_finish_session", _finish_session)
@@ -122,14 +143,18 @@ def _launch_impl(
     if backup_store.is_restore_in_progress():
         raise LaunchError("BACKUP_RESTORE_IN_PROGRESS", "备份恢复正在进行，请等待完成后再启动环境", 409)
 
-    profile, profile_dir, planned_ext_ids, window_seq, proxy = _launch_inputs(profile_id)
+    profile, profile_dir, planned_ext_ids, window_seq, proxy = _launch_inputs(
+        profile_id, registration_mode=registration_mode
+    )
     try:
         tok = team_sync.on_before_launch(profile_id)
         pending.token = tok
         if tok:
             # Pull may have changed the profile and its proxy. Revalidate and
             # build arguments from that revision on this very first launch.
-            profile, profile_dir, planned_ext_ids, window_seq, proxy = _launch_inputs(profile_id)
+            profile, profile_dir, planned_ext_ids, window_seq, proxy = _launch_inputs(
+                profile_id, registration_mode=registration_mode
+            )
     except team_sync.TeamSyncError as exc:
         raise LaunchError(exc.code, exc.message, exc.status) from exc
 
@@ -588,6 +613,18 @@ def _launch_impl(
         try:
             ecommerce_ops.check_pre_launch_store_guard(conn, current, proxy)
             ai_web_ops.check_pre_launch_ai_guard(conn, current, proxy)
+            effective_gate_proxy = None
+            if proxy is not None:
+                effective_gate_proxy = dict(endpoint) if "endpoint" in locals() and endpoint is not None else dict(proxy)
+                if auto_refreshed_proxy:
+                    effective_gate_proxy["exit_ip"] = proxy.get("exit_ip")
+            ipguard_gate.check_pre_launch_ip_gate(
+                conn,
+                current,
+                effective_gate_proxy,
+                registration_mode=registration_mode,
+                update_launch_timestamp=True,
+            )
         except LaunchError:
             close_bridge(session_id)
             raise
@@ -598,9 +635,12 @@ def _launch_impl(
             close_bridge(session_id)
             raise LaunchError("CHROMIUM_PROFILE_VERSION", str(exc), 409) from exc
 
-        active_count = conn.execute(
-            "SELECT COUNT(*) AS n FROM sessions WHERE state IN ('starting','running','stopping')"
-        ).fetchone()["n"]
+        active_count = (
+            conn.execute(
+                "SELECT COUNT(*) AS n FROM sessions WHERE state IN ('starting','running','stopping')"
+            ).fetchone()["n"]
+            + memory_governor.active_ephemeral_slot_count()
+        )
         limits = db.get_settings({"max_concurrent": 10, "daily_open_limit": 20000}, conn=conn)
         max_concurrent = int(limits["max_concurrent"])
         if active_count >= max_concurrent:

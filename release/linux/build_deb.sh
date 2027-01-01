@@ -128,6 +128,35 @@ rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/web" "$APP_DIR/"
 python3 "$ROOT/scripts/verify_panel_assets.py" "$APP_DIR/web"
 cp "$ROOT/run.py" "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP_DIR/"
 
+# Bundle Go IPGuard Sidecar (ipguard-engine) for linux/amd64
+mkdir -p "$APP_DIR/bin"
+if command -v go >/dev/null 2>&1; then
+  echo "==> Building ipguard-engine for linux/amd64..."
+  python3 "$ROOT/scripts/build_ipguard_engine.py" \
+    --target "linux/amd64" \
+    --out-dir "$APP_DIR/bin"
+else
+  IPGUARD_PREBUILT=""
+  for cand in \
+    "$ROOT/dist/ipguard-engine/ipguard-engine-linux-amd64" \
+    "$ROOT/ipguard/bin/ipguard-engine" \
+    "$ROOT/bin/ipguard-engine"; do
+    if [[ -f "$cand" ]]; then
+      if ! command -v file >/dev/null 2>&1 || file "$cand" 2>/dev/null | grep -qiE 'ELF.*(x86-64|x86_64|amd64)'; then
+        IPGUARD_PREBUILT="$cand"
+        break
+      fi
+    fi
+  done
+  if [[ -n "$IPGUARD_PREBUILT" ]]; then
+    echo "==> Using prebuilt linux/amd64 ipguard-engine: $IPGUARD_PREBUILT"
+    cp "$IPGUARD_PREBUILT" "$APP_DIR/bin/ipguard-engine"
+    chmod 0755 "$APP_DIR/bin/ipguard-engine"
+  else
+    echo "WARNING: Go toolchain not found and no prebuilt linux/amd64 ipguard-engine found; bundling without sidecar binary." >&2
+  fi
+fi
+
 echo "==> Staging Linux Chromium ${CHROMIUM_VER} runtime files..."
 # Copy only runtime files needed by Chromium (excluding build obj/, gen/, thin archives)
 for f in \

@@ -28,6 +28,7 @@ from . import (
     cookies as cookie_store,
     db,
     extensions_loader,
+    ipguard_sidecar,
     launcher,
     memory_governor,
     observation,
@@ -181,6 +182,11 @@ async def lifespan(app: FastAPI):
         Thread(target=macos_window_close_loop, args=(stop_event,), daemon=True).start()
     scheduler.start(stop_event)
     memory_governor.start()
+    if not os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("MOLTSKIN_START_IPGUARD_IN_TESTS") == "1":
+        try:
+            ipguard_sidecar.start()
+        except Exception:  # noqa: BLE001
+            pass
     port_file_written: Path | None = None
     port_file_value = ""
     if not os.environ.get("PYTEST_CURRENT_TEST"):
@@ -231,6 +237,7 @@ async def lifespan(app: FastAPI):
             except OSError:
                 pass
         extensions_loader.run_shutdown_hooks(app)
+        ipguard_sidecar.stop()
         translator.stop_translate_gateway()
         bitbrowser_compat.bridge.stop()
         adspower_compat.bridge.stop()

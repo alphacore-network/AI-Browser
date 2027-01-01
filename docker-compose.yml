@@ -11,6 +11,8 @@ services:
       MOLTSKIN_DATA_DIR: /app/data
       MOLTSKIN_HEADLESS: "1"
       MOLTSKIN_OPEN_MANAGER: "0"
+      IPGUARD_BINARY: /app/bin/ipguard-engine
+      IPGUARD_DB_PATH: /app/data/ipguard.db
     shm_size: "2gb"
     restart: unless-stopped
     healthcheck:

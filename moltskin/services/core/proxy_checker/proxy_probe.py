@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+import re
+import secrets
 import time
 from typing import Any
 
 import httpx
 
-from .. import db, geoip, proxy_settings
-from ..proxy_bridge import ProxyBridge
+from .. import db, geoip, proxy_bridge, proxy_settings
+from ..proxy_bridge import ManagedRelayHandle, ProxyBridge
 from ..proxy_settings import normalize_host
 from ..secret_store import decrypt
 from ..ssh_tunnel import validate_ssh_private_key
 from .google_geo import probe_google_geo
 from .intel import _enrich_with_local_geo, _parse_probe_response, _probe_urls_for_channel
+from .refresh import trigger_proxy_refresh
 from .routing import _facade, _proxy_url, _system_proxy_url
 
 
@@ -303,6 +307,7 @@ def check_proxy(
     relay_proxy_id: str | None = None,
     proxy_id: str | None = None,
     allow_local_relay: bool = False,
+    engine: str = "light",
 ) -> dict[str, Any]:
     failed: dict[str, Any] = {
         "status": "failed",
@@ -501,7 +506,230 @@ def check_proxy(
     result["relay_source"] = (
         ("custom" if preproxy_port is not None else relay_source) if via_system_proxy else None
     )
+    if str(engine or "light").strip().lower() == "ipguard" and result.get("status") in ("ok", "slow"):
+        from .. import ipguard_sidecar
+
+        client = ipguard_sidecar.get_client()
+        if client is not None:
+            try:
+                submitted = client.submit_test(proxy_url, mode="overview", force=False)
+                result["ipguard_task_id"] = submitted.get("task_id")
+                result["ipguard_status"] = submitted.get("status")
+            except Exception:  # noqa: BLE001
+                pass
     return result
+
+
+def _clean_country_code(raw: Any) -> str:
+    cc = str(raw or "").strip().upper()
+    return cc if re.fullmatch(r"[A-Z]{2}", cc) else ""
+
+
+def _resolve_proxy_creds_for_bridge(proxy: dict[str, Any]) -> dict[str, Any]:
+    scheme = proxy_settings.normalize_proxy_protocol(proxy.get("protocol"), "http")
+    clean_host = normalize_host(str(proxy.get("host") or ""))
+    plain_pass = decrypt(proxy.get("password")) if proxy.get("password") else None
+    plain_ssh_key = decrypt(proxy.get("ssh_private_key")) if proxy.get("ssh_private_key") else ""
+    plain_ssh_pp = decrypt(proxy.get("ssh_passphrase")) if proxy.get("ssh_passphrase") else ""
+    return {
+        "protocol": scheme,
+        "host": clean_host,
+        "port": int(proxy["port"]),
+        "username": proxy.get("username") or None,
+        "password": plain_pass,
+        "ssh_private_key": plain_ssh_key or "",
+        "ssh_passphrase": plain_ssh_pp or "",
+    }
+
+
+def prepare_ipguard_import_item(
+    proxy: dict[str, Any],
+    *,
+    channel: str | None = None,
+    allowed_pids: Iterable[int] | None = None,
+) -> tuple[dict[str, Any], ManagedRelayHandle | None, dict[str, Any] | None]:
+    """Pre-resolve ``refresh_url`` + measured public ``exit_ip`` and build Go ``ImportItem``."""
+    proxy_id = str(proxy.get("id") or "").strip()
+    auto_refresh = bool(proxy.get("auto_refresh"))
+    refresh_url = str(proxy.get("refresh_url") or "").strip()
+    probe_res: dict[str, Any] | None = None
+    refreshed = False
+
+    if auto_refresh and refresh_url:
+        trigger_fn = _facade("trigger_proxy_refresh", trigger_proxy_refresh)
+        trigger_fn(refresh_url)
+        refreshed = True
+
+    measured_ip = str(proxy.get("exit_ip") or "").strip()
+    host_str = str(proxy.get("host") or "").strip()
+    needs_probe = (
+        refreshed
+        or not proxy_bridge.is_public_ipv4_host(measured_ip)
+        or not proxy_bridge.is_public_ipv4_host(host_str)
+    )
+    if needs_probe:
+        if proxy_id:
+            save_fn = _facade("check_and_save", check_and_save)
+            probe_res = save_fn(dict(proxy), channel=channel, save_on_failure=False)
+        else:
+            check_fn = _facade("check_proxy", check_proxy)
+            probe_res = check_fn(
+                proxy["protocol"],
+                proxy["host"],
+                int(proxy["port"]),
+                proxy.get("username"),
+                proxy.get("password"),
+                ssh_private_key=proxy.get("ssh_private_key"),
+                ssh_passphrase=proxy.get("ssh_passphrase"),
+                channel=channel,
+                relay_mode=proxy.get("relay_mode"),
+                relay_url=proxy.get("relay_url"),
+                relay_proxy_id=proxy.get("relay_proxy_id"),
+            )
+        if probe_res.get("status") not in ("ok", "slow") or not probe_res.get("exit_ip"):
+            raise ValueError(probe_res.get("error") or "无法测得有效的公网出口 IP")
+        measured_ip = str(probe_res["exit_ip"]).strip()
+
+    if not proxy_bridge.is_public_ipv4_host(measured_ip):
+        raise ValueError(f"出口 IP 非公网 IPv4 地址：{measured_ip or '未知'}")
+
+    country = _clean_country_code(
+        (probe_res or {}).get("country") if probe_res else proxy.get("country")
+    )
+    label = str(proxy.get("name") or f"{host_str}:{proxy.get('port')}")[:100]
+    batch = str(proxy.get("group_name") or "moltskin").strip()[:100] or "moltskin"
+    mode_tag = proxy_bridge.mode_label(proxy)
+
+    proxy_cfg = _resolve_proxy_creds_for_bridge(proxy)
+    handle: ManagedRelayHandle | None = None
+    if mode_tag == "bridged_relay":
+        preproxy_port = proxy_settings.socks5_preproxy_port(proxy_cfg["protocol"], proxy_cfg["host"])
+        if preproxy_port is not None:
+            eff_mode = "always"
+            eff_relay_cfg = None
+            eff_relay_url = f"http://127.0.0.1:{preproxy_port}"
+            allow_local = True
+        else:
+            eff_mode, eff_relay_cfg, _ = proxy_settings.resolve_proxy_relay_config(
+                proxy if proxy_id else None,
+                relay_mode_override=proxy.get("relay_mode"),
+                relay_url_override=proxy.get("relay_url") or None,
+                relay_proxy_id_override=proxy.get("relay_proxy_id") or None,
+                system_proxy_override=_facade("_system_proxy_url", _system_proxy_url)(),
+            )
+            eff_relay_url = proxy_settings.relay_config_to_url(eff_relay_cfg)
+            allow_local = False
+        handle = proxy_bridge.register_managed_relay(
+            proxy_cfg,
+            proxy_id=proxy_id,
+            allowed_pids=allowed_pids,
+            relay_mode=eff_mode if eff_relay_url or eff_relay_cfg else "off",
+            relay_url=eff_relay_url,
+            relay_config=eff_relay_cfg,
+            allow_local_relay=allow_local,
+        )
+        item: dict[str, Any] = {
+            "address": measured_ip,
+            "label": label,
+            "supplier": "moltskin",
+            "country_code": country,
+            "batch": batch,
+            "external_id": proxy_id,
+            "bridged_relay": True,
+            "managed_bridge_port": handle.port,
+        }
+    else:
+        go_proto = "socks5h" if proxy_cfg["protocol"] == "socks5" else proxy_cfg["protocol"]
+        ep: dict[str, Any] = {
+            "protocol": go_proto,
+            "host": proxy_cfg["host"],
+            "port": proxy_cfg["port"],
+        }
+        if proxy_cfg.get("username"):
+            ep["username"] = str(proxy_cfg["username"])
+            ep["password"] = str(proxy_cfg.get("password") or "")
+        item = {
+            "address": measured_ip,
+            "label": label,
+            "supplier": "moltskin",
+            "country_code": country,
+            "batch": batch,
+            "external_id": proxy_id,
+            "bridged_relay": False,
+            "endpoint": ep,
+        }
+    return item, handle, probe_res
+
+
+def sync_ipguard_result_to_proxy(
+    proxy_id: str,
+    run_data: dict[str, Any],
+    *,
+    mode_tag: str | None = None,
+) -> int:
+    """Sync a Go IPGuard run result into ``moltskin.db`` ``proxies`` projection columns."""
+    from .. import ipguard_sidecar
+
+    return ipguard_sidecar.project_run_to_proxies(run_data, proxy_id=proxy_id, mode_tag=mode_tag)
+
+
+def check_proxy_ipguard(
+    proxy: dict[str, Any],
+    *,
+    mode: str = "overview",
+    wait: bool = True,
+    timeout_sec: float = 120.0,
+    channel: str | None = None,
+) -> dict[str, Any]:
+    """Submit a proxy to the Go IPGuard sidecar and project results back to ``moltskin.db``."""
+    from .. import ipguard_sidecar
+
+    client = ipguard_sidecar.get_client()
+    if client is None:
+        raise RuntimeError("IPGuard Sidecar 未运行或未就绪")
+
+    proxy_id = str(proxy.get("id") or "").strip()
+    sidecar_pid = ipguard_sidecar.sidecar_manager.sidecar_pid()
+    item, handle, probe_res = prepare_ipguard_import_item(
+        proxy,
+        channel=channel,
+        allowed_pids=[sidecar_pid] if sidecar_pid else None,
+    )
+    mode_tag = "bridged_relay" if item.get("bridged_relay") else "direct"
+    idem = f"px-{proxy_id or 'adhoc'}-{secrets.token_hex(6)}"
+    try:
+        batch = client.import_items([item], mode=mode, idempotency_key=idem)
+        runs = batch.get("runs") if isinstance(batch, dict) else None
+        if not isinstance(runs, list) or not runs:
+            return {
+                "batch": batch,
+                "run": None,
+                "mode_tag": mode_tag,
+                "probe": probe_res,
+            }
+        run = runs[0]
+        run_id = str(run.get("id") or "")
+        if proxy_id and run_id:
+            sync_ipguard_result_to_proxy(proxy_id, run, mode_tag=mode_tag)
+        if wait and run_id:
+            deadline = time.monotonic() + max(1.0, float(timeout_sec))
+            while time.monotonic() < deadline:
+                cur = client.get_run(run_id)
+                run = cur
+                if str(cur.get("status") or "").lower() in ("completed", "cancelled"):
+                    break
+                time.sleep(0.5)
+            if proxy_id:
+                sync_ipguard_result_to_proxy(proxy_id, run, mode_tag=mode_tag)
+        return {
+            "batch": batch,
+            "run": run,
+            "mode_tag": mode_tag,
+            "probe": probe_res,
+        }
+    finally:
+        if wait and handle is not None:
+            handle.close()
 
 
 def check_and_save(
@@ -510,6 +738,8 @@ def check_and_save(
     channel: str | None = None,
     exclude_profile_id: str | None = None,
     save_on_failure: bool = True,
+    engine: str = "light",
+    ipguard_mode: str = "overview",
 ) -> dict[str, Any]:
     check_fn = _facade("check_proxy", check_proxy)
     check_kwargs: dict[str, Any] = {"channel": channel}
@@ -642,4 +872,23 @@ def check_and_save(
                     tuple(params),
                 )
     result["id"] = proxy["id"]
+    eff_engine = str(engine or "light").strip().lower()
+    if is_ok and eff_engine in ("auto", "ipguard"):
+        from .. import ipguard_sidecar
+
+        if ipguard_sidecar.get_client() is not None:
+            try:
+                ipg = check_proxy_ipguard(
+                    {**proxy, "exit_ip": result.get("exit_ip"), "country": result.get("country")},
+                    mode=ipguard_mode,
+                    wait=(eff_engine == "ipguard"),
+                    channel=channel,
+                )
+                run_obj = ipg.get("run") if isinstance(ipg, dict) else None
+                if isinstance(run_obj, dict):
+                    result["ipguard_run_id"] = run_obj.get("id")
+                    result["ipguard_verdict"] = run_obj.get("verdict")
+            except Exception:  # noqa: BLE001
+                if eff_engine == "ipguard":
+                    raise
     return result

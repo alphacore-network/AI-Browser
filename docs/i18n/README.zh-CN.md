@@ -57,7 +57,7 @@
 - **零插件 Chrome 原生整页翻译**：无需安装扩展即可使用地址栏翻译图标与右键一键整页翻译（支持**原生替换 / 双语对照**与本地 SQLite 缓存），所有翻译请求严格跟随当前窗口绑定的代理转发，且不改动窗口指纹语言头。
 - **批量运维与平滑迁移**：支持主列表批量改代理、批量标签/起始页、保留登录态清缓存、扩展新建自动挂载、本地加密密码保险箱与 2FA 自动填表、多窗口同步器，以及 Excel/CSV/AdsPower/BitBrowser 导入与本地 API 兼容桥。
 - **内置多窗 AI 与外部 Agent 接入**：内置多供应商 API-Key 切换中枢与带高危操作人工审批的右侧 AI 助手；同时提供 `moltskin-browser` CLI、`moltskin-mcp` 及 3 行代码直连 Playwright / `browser-use` / Stagehand。
-- **100% 本地优先 · 永久开源无内购**：基于本机 `127.0.0.1` FastAPI 服务（`23 个模块化 APIRouter`）、SQLite WAL 与系统 Keychain / Windows DPAPI 密钥加密——无需注册云端账号、零遥测、永久开源且无任何付费内购。
+- **100% 本地优先 · 永久开源无内购**：基于本机 `127.0.0.1` FastAPI 服务（`25 个模块化 APIRouter`）、SQLite WAL 与系统 Keychain / Windows DPAPI 密钥加密——无需注册云端账号、零遥测、永久开源且无任何付费内购。
 
 ---
 
@@ -116,7 +116,7 @@ uv pip install --python .venv/bin/python -e . --no-deps
   ```
 
 <details>
-<summary><strong>展开查看 Codex / Cursor 配置与 75 个内置 MCP 工具</strong></summary>
+<summary><strong>展开查看 Codex / Cursor 配置与 82 个内置 MCP 工具</strong></summary>
 
 ```toml
 # OpenAI Codex CLI（~/.codex/config.toml）
@@ -136,6 +136,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 | **CDP 页面操控（24）** | `list_pages`、`new_page`、`open_or_reuse_tab`、`activate_page`、`close_page`、`navigate_page`、`navigate_history`、`wait_for_page`、`snapshot_page`、`run_browser_steps`、`move_mouse`、`click_page`、`hover_page`、`drag_page`、`scroll_page`、`fill_page`、`press_key`、`handle_dialog`、`upload_file_to_page`、`download_click`、`capture_network_json`、`evaluate_page`、`screenshot_page`、`default_browser_status` |
 | **凭证、社媒、同步器与书签（13）** | `get_profile_totp`、`autofill_profile_login`、`paste_as_human`、`arrange_windows`、`broadcast_windows`、`warmup_profile`、`manage_bookmarks`、`stage_social_media`、`schedule_social_post`、`fanout_social_post`、`batch_schedule_social_posts`、`list_social_calendar`、`run_social_calendar_task` |
 | **登录态、扩展与定时调度（15）** | `get_cookies`、`set_cookies`、`copy_cookies`、`sync_profile_state`、`list_extensions`、`set_profile_extensions`、`list_schedules`、`create_schedule`、`update_schedule`、`delete_schedule`、`run_schedule`、`list_groups`、`create_group`、`list_tags`、`stats` |
+| **IPGuard 评估与 AI 注册（7）** | `ipguard_check_proxy`、`ipguard_list_ledger`、`reg_import_resources`、`reg_create_task`、`reg_task_status`、`reg_resolve_takeover`、`reg_attribution_report` |
 
 </details>
 
@@ -147,7 +148,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 | :--- | :--- | :--- |
 | **官方网站与实战攻略** | 产品介绍、图文上手指南与多账号 / AI Agent 实战教程 | [moltskin.org/zh](https://moltskin.org/zh/) · [实战攻略](https://moltskin.org/zh/tutorials/) · [English](https://moltskin.org/en/) |
 | **AI 零面板实战手册** | 外部 Agent 30 秒免面板装机、代码建窗绑代理、首次扫码交接与多窗口发帖模板 | [AI_QUICKSTART.zh-CN.md](AI_QUICKSTART.zh-CN.md) · [`SKILL.md`](../../skills/moltskin-browser/SKILL.md) · [`llms.txt`](../../llms.txt) |
-| **架构与 API** | 本地三层服务架构（`23 个模块化业务域 FastAPI APIRouter`）、REST API、CLI 与插件机制 | [ARCHITECTURE.md](../ARCHITECTURE.md) · [API.md](../API.md) · [CLI 文档](cli-reference.zh-CN.md) |
+| **架构与 API** | 本地三层服务架构（`25 个模块化业务域 FastAPI APIRouter`）、REST API、CLI 与插件机制 | [ARCHITECTURE.md](../ARCHITECTURE.md) · [API.md](../API.md) · [CLI 文档](cli-reference.zh-CN.md) |
 | **Chromium C++ 内核** | 独立裸内核直连参数（`--moltskin-*` / `moltskin kernel-args`）、10 组 C++ 补丁、指纹覆盖与编译指南 | [独立内核指南](KERNEL_STANDALONE.zh-CN.md) · [内核说明](chromium-README.zh-CN.md) · [指纹覆盖](fingerprint-coverage.zh-CN.md) · [上游 SLA](../../chromium/UPSTREAM_SLA.md) |
 | **自验、报告与安全** | 本地一键自验脚本（`python3 scripts/verify_moltskin.py`）、验证记录与安全边界 | [VERIFICATION.zh-CN.md](VERIFICATION.zh-CN.md) · [BENCHMARKS.md](../BENCHMARKS.md) · [SECURITY.md](../../SECURITY.md) |
 | **更新日志** | 历次版本更新与修复记录 | [CHANGELOG.md](../../CHANGELOG.md) |

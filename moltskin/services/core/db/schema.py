@@ -81,6 +81,19 @@ CREATE TABLE IF NOT EXISTS proxies (
   auto_refresh    INTEGER NOT NULL DEFAULT 0 CHECK (auto_refresh IN (0,1)),
   status          TEXT NOT NULL DEFAULT 'unchecked',
   last_checked_at TEXT,
+  ipguard_run_id  TEXT NOT NULL DEFAULT '',
+  ipguard_verdict TEXT NOT NULL DEFAULT '',
+  ipguard_score   REAL,
+  ipguard_dimensions_json TEXT NOT NULL DEFAULT '{}',
+  ipguard_l1_status TEXT NOT NULL DEFAULT '',
+  ipguard_l2_status TEXT NOT NULL DEFAULT '',
+  ipguard_l3_status TEXT NOT NULL DEFAULT '',
+  ipguard_subnet24 TEXT NOT NULL DEFAULT '',
+  ipguard_asn     INTEGER NOT NULL DEFAULT 0,
+  ipguard_mode_tag TEXT NOT NULL DEFAULT 'direct',
+  ipguard_platform_checks_json TEXT NOT NULL DEFAULT '{}',
+  ipguard_artifacts_json TEXT NOT NULL DEFAULT '[]',
+  ipguard_checked_at TEXT,
   created_at      TEXT NOT NULL,
   updated_at      TEXT NOT NULL
 );
@@ -652,6 +665,179 @@ CREATE TABLE IF NOT EXISTS sms_inbox_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sms_inbox_phone ON sms_inbox_messages(phone_norm, received_at DESC);
+
+CREATE TABLE IF NOT EXISTS ip_registry_ledger (
+  exit_ip             TEXT PRIMARY KEY,
+  subnet24            TEXT NOT NULL DEFAULT '',
+  asn                 INTEGER NOT NULL DEFAULT 0,
+  supplier            TEXT NOT NULL DEFAULT '',
+  status              TEXT NOT NULL DEFAULT 'available'
+                        CHECK (status IN ('available','leased','quarantined','locked_permanent')),
+  lease_token         TEXT NOT NULL DEFAULT '',
+  lease_profile_id    TEXT NOT NULL DEFAULT '',
+  lease_task_id       TEXT NOT NULL DEFAULT '',
+  lease_platform      TEXT NOT NULL DEFAULT '',
+  lease_expires_at    TEXT,
+  target_reached      INTEGER NOT NULL DEFAULT 0 CHECK (target_reached IN (0,1)),
+  locked_profile_id   TEXT NOT NULL DEFAULT '',
+  locked_platform     TEXT NOT NULL DEFAULT '',
+  locked_account_hint TEXT NOT NULL DEFAULT '',
+  locked_at           TEXT,
+  cooldown_until      TEXT,
+  quarantine_reason   TEXT NOT NULL DEFAULT '',
+  attribution_code    TEXT NOT NULL DEFAULT '',
+  last_launch_at      TEXT,
+  updated_at          TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ip_ledger_status_subnet ON ip_registry_ledger(status, subnet24);
+CREATE INDEX IF NOT EXISTS idx_ip_ledger_locked_profile ON ip_registry_ledger(locked_profile_id);
+
+CREATE TABLE IF NOT EXISTS reg_emails (
+  id                TEXT PRIMARY KEY,
+  email             TEXT NOT NULL UNIQUE,
+  password_enc      TEXT NOT NULL DEFAULT '',
+  provider          TEXT NOT NULL DEFAULT 'imap',
+  imap_host         TEXT NOT NULL DEFAULT '',
+  imap_port         INTEGER NOT NULL DEFAULT 993,
+  imap_use_ssl      INTEGER NOT NULL DEFAULT 1 CHECK (imap_use_ssl IN (0,1)),
+  oauth_enc         TEXT NOT NULL DEFAULT '',
+  email_profile_id  TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  status            TEXT NOT NULL DEFAULT 'available'
+                      CHECK (status IN ('available','leased','consumed','disabled')),
+  bound_profile_id  TEXT NOT NULL DEFAULT '',
+  bound_platform    TEXT NOT NULL DEFAULT '',
+  notes             TEXT NOT NULL DEFAULT '',
+  created_at        TEXT NOT NULL,
+  updated_at        TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reg_phones (
+  id                TEXT PRIMARY KEY,
+  phone             TEXT NOT NULL UNIQUE,
+  phone_norm        TEXT NOT NULL,
+  country_code      TEXT NOT NULL DEFAULT '',
+  provider_type     TEXT NOT NULL DEFAULT 'webhook',
+  provider_ref      TEXT NOT NULL DEFAULT '',
+  status            TEXT NOT NULL DEFAULT 'available'
+                      CHECK (status IN ('available','leased','consumed','cooldown','disabled')),
+  cooldown_until    TEXT,
+  bound_profile_id  TEXT NOT NULL DEFAULT '',
+  bound_platform    TEXT NOT NULL DEFAULT '',
+  created_at        TEXT NOT NULL,
+  updated_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reg_phones_status ON reg_phones(status, country_code);
+
+CREATE TABLE IF NOT EXISTS reg_personas (
+  id                TEXT PRIMARY KEY,
+  country_code      TEXT NOT NULL DEFAULT 'US',
+  locale            TEXT NOT NULL DEFAULT 'en-US',
+  timezone          TEXT NOT NULL DEFAULT 'America/New_York',
+  first_name        TEXT NOT NULL,
+  last_name         TEXT NOT NULL,
+  full_name         TEXT NOT NULL,
+  username_hint     TEXT NOT NULL DEFAULT '',
+  birth_date        TEXT NOT NULL DEFAULT '',
+  gender            TEXT NOT NULL DEFAULT '',
+  extra_json        TEXT NOT NULL DEFAULT '{}',
+  created_at        TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reg_tasks (
+  id                    TEXT PRIMARY KEY,
+  name                  TEXT NOT NULL,
+  platform              TEXT NOT NULL,
+  template_key          TEXT NOT NULL,
+  target_count          INTEGER NOT NULL DEFAULT 1,
+  max_concurrency       INTEGER NOT NULL DEFAULT 2,
+  auto_retry_clean_ip   INTEGER NOT NULL DEFAULT 1 CHECK (auto_retry_clean_ip IN (0,1)),
+  takeover_timeout_sec  INTEGER NOT NULL DEFAULT 300,
+  options_json          TEXT NOT NULL DEFAULT '{}',
+  status                TEXT NOT NULL DEFAULT 'queued'
+                          CHECK (status IN ('queued','running','paused','completed','cancelled','failed')),
+  succeeded_count       INTEGER NOT NULL DEFAULT 0,
+  failed_count          INTEGER NOT NULL DEFAULT 0,
+  created_at            TEXT NOT NULL,
+  updated_at            TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reg_attempts (
+  id                TEXT PRIMARY KEY,
+  task_id           TEXT NOT NULL REFERENCES reg_tasks(id) ON DELETE CASCADE,
+  attempt_index     INTEGER NOT NULL DEFAULT 1,
+  profile_id        TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+  proxy_id          TEXT REFERENCES proxies(id) ON DELETE SET NULL,
+  exit_ip           TEXT NOT NULL DEFAULT '',
+  subnet24          TEXT NOT NULL DEFAULT '',
+  email_id          TEXT REFERENCES reg_emails(id) ON DELETE SET NULL,
+  phone_id          TEXT REFERENCES reg_phones(id) ON DELETE SET NULL,
+  persona_id        TEXT REFERENCES reg_personas(id) ON DELETE SET NULL,
+  track_used        TEXT NOT NULL DEFAULT 'primary_sop'
+                      CHECK (track_used IN ('primary_sop','side_agent_dom','side_agent_llm','human_takeover')),
+  current_step      TEXT NOT NULL DEFAULT '',
+  target_reached    INTEGER NOT NULL DEFAULT 0 CHECK (target_reached IN (0,1)),
+  status            TEXT NOT NULL DEFAULT 'queued'
+                      CHECK (status IN ('queued','preflight','running','awaiting_takeover','completed','failed','cancelled')),
+  attribution_code  TEXT NOT NULL DEFAULT '',
+  error_message     TEXT NOT NULL DEFAULT '',
+  evidence_path     TEXT NOT NULL DEFAULT '',
+  trace_json        TEXT NOT NULL DEFAULT '[]',
+  started_at        TEXT,
+  finished_at       TEXT,
+  created_at        TEXT NOT NULL,
+  updated_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reg_attempts_task ON reg_attempts(task_id, status);
+
+CREATE TABLE IF NOT EXISTS reg_takeovers (
+  id                TEXT PRIMARY KEY,
+  attempt_id        TEXT NOT NULL REFERENCES reg_attempts(id) ON DELETE CASCADE,
+  task_id           TEXT NOT NULL REFERENCES reg_tasks(id) ON DELETE CASCADE,
+  profile_id        TEXT NOT NULL,
+  platform          TEXT NOT NULL,
+  exit_ip           TEXT NOT NULL DEFAULT '',
+  challenge_kind    TEXT NOT NULL DEFAULT 'captcha',
+  reason            TEXT NOT NULL DEFAULT '',
+  screenshot_path   TEXT NOT NULL DEFAULT '',
+  status            TEXT NOT NULL DEFAULT 'pending'
+                      CHECK (status IN ('pending','resumed','abandoned','timeout')),
+  expires_at        TEXT NOT NULL,
+  resolved_at       TEXT,
+  created_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reg_takeovers_status ON reg_takeovers(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS reg_templates (
+  key               TEXT PRIMARY KEY,
+  platform          TEXT NOT NULL,
+  vertical          TEXT NOT NULL CHECK (vertical IN ('ai','social','ecommerce','custom')),
+  label             TEXT NOT NULL,
+  start_url         TEXT NOT NULL,
+  steps_json        TEXT NOT NULL,
+  challenge_hints   TEXT NOT NULL DEFAULT '[]',
+  success_hints     TEXT NOT NULL DEFAULT '[]',
+  distilled         INTEGER NOT NULL DEFAULT 0 CHECK (distilled IN (0,1)),
+  updated_at        TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reg_attribution (
+  id                TEXT PRIMARY KEY,
+  attempt_id        TEXT NOT NULL REFERENCES reg_attempts(id) ON DELETE CASCADE,
+  platform          TEXT NOT NULL,
+  template_key      TEXT NOT NULL DEFAULT '',
+  exit_ip           TEXT NOT NULL DEFAULT '',
+  subnet24          TEXT NOT NULL DEFAULT '',
+  asn               INTEGER NOT NULL DEFAULT 0,
+  supplier          TEXT NOT NULL DEFAULT '',
+  outcome           TEXT NOT NULL CHECK (outcome IN ('success','failure')),
+  attribution_code  TEXT NOT NULL,
+  captcha_triggered INTEGER NOT NULL DEFAULT 0 CHECK (captcha_triggered IN (0,1)),
+  track_used        TEXT NOT NULL DEFAULT 'primary_sop',
+  duration_ms       INTEGER NOT NULL DEFAULT 0,
+  created_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reg_attr_group ON reg_attribution(supplier, subnet24, asn, platform, outcome);
 """
 
 
@@ -681,7 +867,7 @@ class DatabaseCorruptionError(RuntimeError):
 
 
 _log = logging.getLogger(__name__)
-_MIGRATION_REVISION = "2026-12-30-per-proxy-preproxy"
+_MIGRATION_REVISION = "2026-12-31-ipguard-reg-m4"
 _SCHEMA_SIGNATURE_KEY = "_db_schema_signature"
 
 

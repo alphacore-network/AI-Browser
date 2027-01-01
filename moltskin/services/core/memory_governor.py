@@ -48,6 +48,8 @@ _last_tab_signatures: dict[str, tuple[tuple[str, str], ...]] = {}
 _probe_failures: dict[str, int] = {}
 _probe_backoff_until: dict[str, float] = {}
 _active_leases: dict[str, dict[str, Any]] = {}
+_ephemeral_slots: dict[str, dict[str, Any]] = {}
+_ephemeral_acquire_lock = threading.Lock()
 _agent_controls: dict[str, dict[str, Any]] = {}
 _recent_events: deque[dict[str, Any]] = deque(maxlen=20)
 _event_seq = 0
@@ -233,6 +235,157 @@ def release_lease(profile_id: str, *, reason: str | None = None, owner: str | No
 def active_leases_snapshot() -> dict[str, dict[str, Any]]:
     with _lock:
         return {k: dict(v) for k, v in _active_leases.items()}
+
+
+def _prune_expired_ephemeral_slots_locked(now_mono: float | None = None) -> int:
+    now_m = time.monotonic() if now_mono is None else now_mono
+    expired = [k for k, info in _ephemeral_slots.items() if float(info.get("expires_at") or 0.0) <= now_m]
+    for k in expired:
+        _ephemeral_slots.pop(k, None)
+    return len(expired)
+
+
+def active_ephemeral_slot_count() -> int:
+    with _lock:
+        _prune_expired_ephemeral_slots_locked()
+        return len(_ephemeral_slots)
+
+
+def ephemeral_slots_snapshot() -> list[dict[str, Any]]:
+    now_m = time.monotonic()
+    with _lock:
+        _prune_expired_ephemeral_slots_locked(now_m)
+        return [
+            {
+                "slot_id": k,
+                "ttl_sec": int(v.get("ttl_sec") or 0),
+                "remaining_sec": max(0.0, round(float(v.get("expires_at") or 0.0) - now_m, 2)),
+                "created_at": str(v.get("created_iso") or ""),
+            }
+            for k, v in _ephemeral_slots.items()
+        ]
+
+
+def acquire_ephemeral_slot(
+    slot_id: str,
+    ttl_sec: int = 300,
+    *,
+    min_idle_sec: float = MIN_EVICT_IDLE_SEC,
+    force_evict_idle: bool = False,
+) -> dict[str, Any]:
+    """Reserve a transient Chromium slot (e.g., headless IPGuard probe) against ``max_concurrent``.
+
+    Triggers idle unpinned hibernation via ``ensure_capacity_for_launch`` when resident
+    sessions + ephemeral slots reach ``max_concurrent``. Never called from child probe
+    subprocesses directly against SQLite; child processes coordinate via FastAPI loopback HTTP.
+    """
+    clean_id = str(slot_id or "").strip()[:120]
+    if not clean_id:
+        raise ValueError("slot_id 不能为空")
+    eff_ttl = max(10, min(int(ttl_sec or 300), 1800))
+
+    with _ephemeral_acquire_lock:
+        now_m = time.monotonic()
+        with _lock:
+            _prune_expired_ephemeral_slots_locked(now_m)
+            existing = _ephemeral_slots.get(clean_id)
+            if existing is not None:
+                existing["ttl_sec"] = eff_ttl
+                existing["expires_at"] = now_m + eff_ttl
+                ephemeral_count = len(_ephemeral_slots)
+                renewed = True
+            else:
+                ephemeral_count = len(_ephemeral_slots)
+                renewed = False
+
+        if renewed:
+            with db.session() as conn:
+                settings = db.get_settings({"max_concurrent": 10}, conn=conn)
+                max_conc = max(1, int(settings["max_concurrent"]))
+                active_sessions = int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM sessions WHERE state IN ('starting','running','stopping')"
+                    ).fetchone()["n"]
+                )
+            return {
+                "acquired": True,
+                "renewed": True,
+                "slot_id": clean_id,
+                "ttl_sec": eff_ttl,
+                "active_ephemeral_slots": ephemeral_count,
+                "active_sessions": active_sessions,
+                "max_concurrent": max_conc,
+                "evicted_profile_ids": [],
+            }
+
+        evicted: list[str] = []
+        active_sessions = 0
+        max_conc = 10
+        for _attempt in range(6):
+            with db.session() as conn:
+                settings = db.get_settings({"max_concurrent": 10}, conn=conn)
+                max_conc = max(1, int(settings["max_concurrent"]))
+                active_sessions = int(
+                    conn.execute(
+                        "SELECT COUNT(*) AS n FROM sessions WHERE state IN ('starting','running','stopping')"
+                    ).fetchone()["n"]
+                )
+
+            now_m = time.monotonic()
+            with _lock:
+                _prune_expired_ephemeral_slots_locked(now_m)
+                ephemeral_count = len(_ephemeral_slots)
+                if active_sessions + ephemeral_count < max_conc:
+                    _ephemeral_slots[clean_id] = {
+                        "slot_id": clean_id,
+                        "ttl_sec": eff_ttl,
+                        "created_at": now_m,
+                        "expires_at": now_m + eff_ttl,
+                        "created_iso": db.now(),
+                    }
+                    return {
+                        "acquired": True,
+                        "renewed": False,
+                        "slot_id": clean_id,
+                        "ttl_sec": eff_ttl,
+                        "active_ephemeral_slots": ephemeral_count + 1,
+                        "active_sessions": active_sessions,
+                        "max_concurrent": max_conc,
+                        "evicted_profile_ids": evicted,
+                    }
+
+            victim = ensure_capacity_for_launch(
+                f"__ephemeral__:{clean_id}",
+                min_idle_sec=min_idle_sec,
+                force_evict_idle=force_evict_idle,
+            )
+            if not victim or victim in evicted:
+                break
+            evicted.append(victim)
+
+        return {
+            "acquired": False,
+            "renewed": False,
+            "slot_id": clean_id,
+            "ttl_sec": eff_ttl,
+            "active_ephemeral_slots": active_ephemeral_slot_count(),
+            "active_sessions": active_sessions,
+            "max_concurrent": max_conc,
+            "evicted_profile_ids": evicted,
+        }
+
+
+def release_ephemeral_slot(slot_id: str) -> dict[str, Any]:
+    clean_id = str(slot_id or "").strip()[:120]
+    with _lock:
+        _prune_expired_ephemeral_slots_locked()
+        removed = _ephemeral_slots.pop(clean_id, None) is not None
+        remaining = len(_ephemeral_slots)
+    return {
+        "released": removed,
+        "slot_id": clean_id,
+        "active_ephemeral_slots": remaining,
+    }
 
 
 def normalize_agent_name(raw: str | None) -> str:
@@ -856,7 +1009,7 @@ def ensure_capacity_for_launch(
             "ORDER BY s.started_at ASC"
         ).fetchall()
 
-    if len(active_rows) < max_conc:
+    if len(active_rows) + active_ephemeral_slot_count() < max_conc:
         return None
 
     has_pids = any(int(r["pid"] or 0) > 0 for r in active_rows)
@@ -1024,6 +1177,8 @@ def pool_status() -> dict[str, Any]:
         "hibernated_count": len(hibernated_items),
         "estimated_saved_mb": estimated_saved_mb,
         "active_leases_count": len(leases),
+        "active_ephemeral_slots": active_ephemeral_slot_count(),
+        "ephemeral_slots": ephemeral_slots_snapshot(),
         "queued_calendar_tasks": int(queued_tasks or 0),
         "resident_windows": resident_items,
         "hibernated_windows": hibernated_items,

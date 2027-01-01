@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+import hashlib
 import socket
 import ssl
+import threading
 from typing import Any
 
 try:
@@ -46,18 +48,18 @@ def _require_asyncssh() -> Any:
     return asyncssh
 
 
-def validate_ssh_private_key(pem_text: str | None, passphrase: str | None = None) -> str:
-    """Validate raw PEM/OpenSSH/PPK private key text in memory (never accepts file paths).
+_KEY_CACHE_LOCK = threading.Lock()
+_KEY_CACHE: dict[bytes, Any] = {}
+_MAX_KEY_CACHE_SIZE = 32
 
-    Returns normalized key text, or ``""`` when *pem_text* is empty.
-    Raises ``ValueError`` with a user-facing message on invalid format, path-like input,
-    or wrong/missing passphrase.
-    """
+
+def _parse_and_import_private_key(pem_text: str | None, passphrase: str | None = None) -> tuple[str, Any | None]:
+    """Validate and import a private key once (cached in-memory by digest)."""
     if pem_text is None:
-        return ""
+        return "", None
     raw = str(pem_text)
     if not raw.strip():
-        return ""
+        return "", None
     if "\x00" in raw:
         raise ValueError("SSH 私钥包含无效空字节")
     clean = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -71,10 +73,16 @@ def validate_ssh_private_key(pem_text: str | None, passphrase: str | None = None
             "SSH 私钥必须为 PEM / OpenSSH / PPK 密钥原文（以 -----BEGIN ... PRIVATE KEY----- 开头），不支持填写本地文件路径"
         )
 
-    ssh_mod = _require_asyncssh()
     pw = passphrase if (passphrase is not None and passphrase != "") else None
+    cache_key = hashlib.sha256((clean + "\x00" + (pw or "")).encode("utf-8")).digest()
+    with _KEY_CACHE_LOCK:
+        cached = _KEY_CACHE.get(cache_key)
+    if cached is not None:
+        return clean, cached
+
+    ssh_mod = _require_asyncssh()
     try:
-        ssh_mod.import_private_key(clean, passphrase=pw)
+        key_obj = ssh_mod.import_private_key(clean, passphrase=pw)
     except (ssh_mod.KeyImportError, ValueError, TypeError) as exc:
         msg = str(exc).lower()
         if "passphrase" in msg or "encrypted" in msg or "cipher" in msg or "decrypt" in msg:
@@ -83,17 +91,28 @@ def validate_ssh_private_key(pem_text: str | None, passphrase: str | None = None
             raise ValueError("SSH 私钥口令（Passphrase）不正确，无法解密私钥") from exc
         raise ValueError(f"SSH 私钥格式无效：{exc}") from exc
 
+    with _KEY_CACHE_LOCK:
+        if len(_KEY_CACHE) >= _MAX_KEY_CACHE_SIZE:
+            _KEY_CACHE.pop(next(iter(_KEY_CACHE)))
+        _KEY_CACHE[cache_key] = key_obj
+    return clean, key_obj
+
+
+def validate_ssh_private_key(pem_text: str | None, passphrase: str | None = None) -> str:
+    """Validate raw PEM/OpenSSH/PPK private key text in memory (never accepts file paths).
+
+    Returns normalized key text, or ``""`` when *pem_text* is empty.
+    Raises ``ValueError`` with a user-facing message on invalid format, path-like input,
+    or wrong/missing passphrase.
+    """
+    clean, _ = _parse_and_import_private_key(pem_text, passphrase)
     return clean
 
 
 def _load_client_keys(pem_text: str | None, passphrase: str | None) -> list[Any]:
     # asyncssh interprets a tuple as a (key, cert) pair; always pass a list.
-    clean = validate_ssh_private_key(pem_text, passphrase)
-    if not clean:
-        return []
-    ssh_mod = _require_asyncssh()
-    pw = passphrase if (passphrase is not None and passphrase != "") else None
-    return [ssh_mod.import_private_key(clean, passphrase=pw)]
+    _, key_obj = _parse_and_import_private_key(pem_text, passphrase)
+    return [key_obj] if key_obj is not None else []
 
 
 async def _close_stream_writer(writer: asyncio.StreamWriter | None) -> None:
@@ -268,6 +287,13 @@ class SshTunnelSession:
         self._relay_pump: _RelaySocketPump | None = None
         self._connect_lock: asyncio.Lock | None = None
         self._closed = False
+        # Pre-warm encrypted client key parsing outside request timeouts.
+        raw_key = self._proxy.get("ssh_private_key")
+        if raw_key:
+            try:
+                _parse_and_import_private_key(raw_key, self._proxy.get("ssh_passphrase"))
+            except ValueError:
+                pass
 
     def _lock(self) -> asyncio.Lock:
         if self._connect_lock is None:

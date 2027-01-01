@@ -76,7 +76,7 @@ moltskin-browser = "moltskin.browser_cli:main"
 
 [tool.setuptools.packages.find]
 include = ["moltskin*"]
-exclude = ["tests*", "docs*", "release*", "dist*", "data*", "platforms*", "chromium*", "extensions*"]
+exclude = ["tests*", "docs*", "release*", "dist*", "data*", "platforms*", "chromium*", "extensions*", "ipguard*"]
 
 [tool.setuptools.package-data]
 moltskin = ["agent_skills/*.md", "_skills/moltskin-browser/SKILL.md"]
@@ -90,7 +90,7 @@ moltskin = ["agent_skills/*.md", "_skills/moltskin-browser/SKILL.md"]
 [tool.ruff]
 target-version = "py311"
 line-length = 120
-exclude = ["chromium/patches", "dist", "data", ".venv", "extensions"]
+exclude = ["chromium/patches", "dist", "data", ".venv", "extensions", "ipguard"]
 
 [tool.ruff.lint]
 select = ["E9", "F"]

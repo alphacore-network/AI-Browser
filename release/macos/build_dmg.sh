@@ -51,8 +51,10 @@ if [[ "$ARCH" != "arm64" && "$ARCH" != "x86_64" ]]; then
 fi
 if [[ "$ARCH" == "arm64" ]]; then
   UV_ARCH="aarch64"
+  GO_ARCH="arm64"
 else
   UV_ARCH="x86_64"
+  GO_ARCH="amd64"
 fi
 echo "==> Target macOS architecture: $ARCH (host: $HOST_ARCH)"
 
@@ -298,6 +300,36 @@ if [[ -n "${MOLTSKIN_EXTENSION_BUNDLE_DIR:-}" && -d "$MOLTSKIN_EXTENSION_BUNDLE_
 fi
 cp "$ROOT/run.py" "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP_CODE_DIR/"
 
+# 7a. Bundle Go IPGuard Sidecar (ipguard-engine) matching target $ARCH
+mkdir -p "$APP_CODE_DIR/bin"
+if command -v go >/dev/null 2>&1; then
+  echo "==> Building ipguard-engine for darwin/${GO_ARCH}..."
+  python3 "$ROOT/scripts/build_ipguard_engine.py" \
+    --target "darwin/${GO_ARCH}" \
+    --out-dir "$APP_CODE_DIR/bin"
+else
+  IPGUARD_PREBUILT=""
+  for cand in \
+    "$ROOT/dist/ipguard-engine/ipguard-engine-darwin-${GO_ARCH}" \
+    "$ROOT/ipguard/bin/ipguard-engine" \
+    "$ROOT/bin/ipguard-engine"; do
+    if [[ -f "$cand" ]]; then
+      cand_archs="$(lipo -archs "$cand" 2>/dev/null || true)"
+      if [[ " $cand_archs " == *" $ARCH "* ]]; then
+        IPGUARD_PREBUILT="$cand"
+        break
+      fi
+    fi
+  done
+  if [[ -n "$IPGUARD_PREBUILT" ]]; then
+    echo "==> Using prebuilt ipguard-engine ($ARCH): $IPGUARD_PREBUILT"
+    cp "$IPGUARD_PREBUILT" "$APP_CODE_DIR/bin/ipguard-engine"
+    chmod 0755 "$APP_CODE_DIR/bin/ipguard-engine"
+  else
+    echo "WARNING: Go toolchain not found and no prebuilt darwin/${GO_ARCH} ipguard-engine found; bundling without sidecar binary." >&2
+  fi
+fi
+
 ditto "$CHROMIUM" "$RES_DIR/Moltskin Browser.app"
 if [[ -d "$ROOT/chromium/cross_os_fonts" ]]; then
   rm -rf "$RES_DIR/Moltskin Browser.app/Contents/Resources/cross_os_fonts"
@@ -346,6 +378,9 @@ while IFS= read -r -d '' bin_file; do
   /usr/bin/codesign "${LIB_SIGN_FLAGS[@]}" "$bin_file" >/dev/null 2>&1 || true
 done < <(find "$PY_STAGE" "$APP_CODE_DIR" -type f \( -name '*.dylib' -o -name '*.so' \) -print0)
 /usr/bin/codesign "${EXE_SIGN_FLAGS[@]}" "$PY_STAGE/bin/python3.12"
+if [[ -f "$APP_CODE_DIR/bin/ipguard-engine" ]]; then
+  /usr/bin/codesign "${EXE_SIGN_FLAGS[@]}" "$APP_CODE_DIR/bin/ipguard-engine"
+fi
 
 # 8b. Sign Moltskin Browser.app strictly inside-out (Libraries -> Standalone Helpers -> Helper .apps -> Framework -> Outer .app)
 BROWSER_APP="$RES_DIR/Moltskin Browser.app"
