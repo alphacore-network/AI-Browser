@@ -270,6 +270,26 @@ rows. An existing protocol, normalized host and port counts as a duplicate
 even if the incoming credentials differ. The stored credentials are preserved.
 An empty list or a batch over 500 records returns HTTP 422 before any writes.
 
+## IPGuard Sidecar & Deep IP Assessment
+
+Manage the isolated Go IPGuard-Core sidecar (`ipguard-engine`), run tiered
+L1/L2/L3/Overview/Full proxy assessments, inspect `/24` subnet aggregations,
+and stream browser evidence screenshots (`image/png`).
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/ipguard/status` | Sidecar health, mode (`sidecar\|remote\|disabled`), binary availability, capabilities |
+| GET | `/ipguard/config` | Read masked IPGuard mode, remote URL, and `has_*` token/key flags (`admin` scope) |
+| PUT | `/ipguard/config` | Update mode, remote URL/token (encrypted), and optional intel keys (`admin` scope) |
+| POST | `/ipguard/sidecar/restart` | Restart the managed Go sidecar (`admin` scope) |
+| GET | `/ipguard/projections` | Read projected `ipguard_*` proxy evaluation fields from `moltskin.db` |
+| POST | `/ipguard/runs` | Submit `proxy_ids` for `l1\|l2\|l3\|overview\|full\|public\|claude_api` assessment |
+| GET | `/ipguard/runs` | List evaluation runs and sync projections |
+| GET | `/ipguard/runs/{run_id}` | Inspect single run details and sync projections |
+| POST | `/ipguard/runs/{run_id}/decision` | Submit `accept` or `reject` operator decision |
+| GET | `/ipguard/runs/{run_id}/artifacts/{name}` | Stream PNG screenshot evidence (`image/png`) |
+| GET | `/ipguard/subnets` | `/24` subnet summary aggregated from `proxies` and Go candidates |
+
 ## Vault and table imports
 
 Send `POST /vault/import-csv` as multipart form data with a `file` part.
@@ -694,6 +714,20 @@ Optional commercial or community extensions registered via `moltskin/services/co
 | GET / POST / DELETE | `/bookmarks` · `/bookmarks/bulk` · `/bookmarks/{id}` | Manage global/group shared bookmarks non-destructively injected into Chromium's `Default/Bookmarks` |
 | POST | `/profiles/{id}/warmup` · `/warmup/batch` | Run Cookie Robot warm-up (`social_global` \| `ecommerce_us` \| `tech_creator` or custom `urls`) |
 
+## IPGuard Sidecar, 1-IP=1-Account Ledger & Automated Registration
+
+| Method | Path | Description |
+|---|---|---|
+| GET / POST / DELETE | `/registration/emails` · `/registration/emails/{id}` | Manage encrypted IMAP / Microsoft Graph / Webmail registration email pool (GET returns `has_password`/`has_oauth` booleans only) |
+| GET / POST / DELETE | `/registration/phones` · `/registration/phones/{id}` | Manage pluggable BYO SMS OTP number pool (`webhook` / `custom_api` / `twilio` / `plugin`) |
+| GET / POST | `/registration/personas` · `/registration/personas/generate` | List or generate offline geo-consistent personas |
+| GET / POST | `/registration/tasks` · `/registration/tasks/{id}` · `/registration/tasks/{id}/{pause\|resume\|cancel}` | Create, inspect, pause, resume, or cancel multi-window AI registration batch tasks |
+| GET | `/registration/attempts` | List per-window registration attempts (filtered by caller profile ACL) |
+| GET / POST | `/registration/takeovers` · `/registration/takeovers/{id}/{resume\|abandon}` | List human takeover queue and resume back to AI SOP or abandon & quarantine IP |
+| GET / POST | `/registration/templates` | List or upsert registration SOP templates |
+| GET / POST | `/ipguard/ledger` · `/ipguard/ledger/{exit_ip}/release` | Inspect Global 1-Exit-IP = 1-Account ledger or manually release quarantined (non-locked) IPs |
+| POST | `/ipguard/probe-slots/acquire` · `/ipguard/probe-slots/release` | Coordinate transient headless probe slots against `memory_governor` `max_concurrent` |
+
 ## MCP Server (Claude Code / Codex / Claude Desktop / Cursor)
 
 Start `Moltskin.app` or `python run.py`, then point your MCP client at `moltskin/services/core/mcp_server.py` (auto-discovers `./data` and `~/Library/Application Support/Moltskin` on macOS):
@@ -716,12 +750,13 @@ claude mcp add moltskin -- /path/to/Moltskin/.venv/bin/python /path/to/Moltskin/
 
 Supports `--toolset safe|core|full` (`safe`: 29 least-privilege page-control tools; `core`: 32 tools; `full`: all built-in tools + enabled plugin MCP tools), `--transport stdio|streamable-http|sse`, and `--auto-start`.
 
-75 tools exposed:
+82 tools exposed:
 - **Profiles & Fingerprints**: `list_profiles`, `get_profile`, `create_profile`, `update_profile`, `trash_profile`, `batch_profiles`, `launch_profile`, `stop_profile`, `profile_status`, `verify_profile`, `run_self_test`, `reset_fingerprint`, `engine_info`, `get_cdp_endpoint`, `default_browser_status`, `launch_default_browser`, `focus_default_browser`
 - **Smart Proxy & Network**: `parse_proxy_text`, `test_proxy`, `get_direct_ip`, `assign_profile_proxy`, `align_profile_proxy`, `list_proxies`, `create_proxy`, `check_proxy`
 - **Stealth & Humanized Page Control**: `list_pages`, `new_page`, `open_or_reuse_tab`, `activate_page`, `close_page`, `navigate_page`, `navigate_history`, `wait_for_page`, `snapshot_page` (compact `@N` digest default), `run_browser_steps`, `move_mouse`, `click_page`, `hover_page`, `drag_page`, `scroll_page`, `fill_page`, `press_key`, `handle_dialog`, `upload_file_to_page`, `download_click` (supports `stage_to_media_vault=True`), `capture_network_json`, `evaluate_page`, `screenshot_page` (returns native MCP `Image` content)
 - **Social Media, Calendar, Synchronizer & Warm-Up**: `get_profile_totp`, `autofill_profile_login`, `paste_as_human`, `arrange_windows`, `broadcast_windows`, `warmup_profile`, `manage_bookmarks`, `stage_social_media`, `schedule_social_post`, `fanout_social_post`, `batch_schedule_social_posts`, `list_social_calendar`, `run_social_calendar_task`
 - **Cookies, Sync, Extensions & Schedules**: `get_cookies`, `set_cookies`, `copy_cookies`, `sync_profile_state`, `list_extensions`, `set_profile_extensions`, `list_schedules`, `create_schedule`, `update_schedule`, `delete_schedule`, `run_schedule`, `list_activity_logs`, `list_groups`, `create_group`, `list_tags`, `stats`
+- **IPGuard & Automated Registration**: `ipguard_check_proxy`, `ipguard_list_ledger`, `reg_import_resources`, `reg_create_task`, `reg_task_status`, `reg_resolve_takeover`, `reg_attribution_report`
 - **Dynamic Plugin MCP Tools (`--toolset full`)**: `ai_accounts` (`ai_accounts_list`, `ai_accounts_refresh_quotas`, `ai_accounts_smart_switch`, `ai_accounts_cooldown`), `social` (`social_analytics_summary`, `social_list_warmup_plans`), `ai_web` (`ai_web_dashboard`, `ai_web_check_window`), `ecommerce` (`ecommerce_dashboard`, `ecommerce_preflight_store`), `scraper` (`scraper_dashboard`, `scraper_site_cli_directory`, `scraper_run_site_cli`).
 
 ## Python SDK

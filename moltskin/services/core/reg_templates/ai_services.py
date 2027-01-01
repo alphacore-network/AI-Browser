@@ -1,0 +1,175 @@
+"""AI service vertical SOP templates (`claude`, `chatgpt`, `gemini`, `perplexity`)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+AI_SERVICE_TEMPLATES: dict[str, dict[str, Any]] = {
+    "claude": {
+        "key": "claude",
+        "platform": "claude",
+        "vertical": "ai",
+        "label": "Claude (Anthropic) Account SOP",
+        "start_url": "https://claude.ai/login",
+        "steps": [
+            {"action": "navigate", "url": "{start_url}"},
+            {"action": "check_challenge"},
+            {
+                "action": "type_human",
+                "selector": "input[type='email'], input[name='email']",
+                "value": "{email}",
+                "intent": "email work email address",
+            },
+            {
+                "action": "click_human",
+                "selector": "button[type='submit'], button[data-testid='continue-with-email']",
+                "intent": "continue with email submit",
+            },
+            {"action": "check_challenge"},
+            {
+                "action": "fetch_email_otp",
+                "selector": "input[name='code'], input[autocomplete='one-time-code'], input[inputmode='numeric']",
+                "expected_len": 6,
+                "timeout": 45,
+            },
+            {
+                "action": "click_human",
+                "selector": "button[type='submit']",
+                "intent": "verify login code continue",
+            },
+            {"action": "check_challenge"},
+            {"action": "assert_success", "url_contains": "claude.ai", "text_contains": "claude"},
+        ],
+        "challenge_hints": ["cf-turnstile", "challenges.cloudflare.com", "verify you are human", "phone verification"],
+        "success_hints": ["new chat", "how can i help", "claude.ai/new"],
+        "distilled": 0,
+    },
+    "chatgpt": {
+        "key": "chatgpt",
+        "platform": "chatgpt",
+        "vertical": "ai",
+        "label": "ChatGPT (OpenAI) Account SOP",
+        "start_url": "https://chatgpt.com/auth/login",
+        "steps": [
+            {"action": "navigate", "url": "{start_url}"},
+            {"action": "check_challenge"},
+            {
+                "action": "click_human",
+                "selector": "button[data-testid='signup-button'], a[href*='signup']",
+                "intent": "sign up create account",
+            },
+            {"action": "check_challenge"},
+            {
+                "action": "type_human",
+                "selector": "input[type='email'], input[name='email'], input#email-input",
+                "value": "{email}",
+                "intent": "email address",
+            },
+            {
+                "action": "click_human",
+                "selector": "button[type='submit']",
+                "intent": "continue submit",
+            },
+            {
+                "action": "type_human",
+                "selector": "input[type='password'], input[name='password']",
+                "value": "{password}",
+                "intent": "password",
+            },
+            {
+                "action": "click_human",
+                "selector": "button[type='submit']",
+                "intent": "continue create password",
+            },
+            {"action": "check_challenge"},
+            {
+                "action": "fetch_email_otp",
+                "selector": "input[name='code'], input[autocomplete='one-time-code']",
+                "expected_len": 6,
+                "timeout": 45,
+            },
+            {"action": "assert_success", "url_contains": "chatgpt.com", "text_contains": "chatgpt"},
+        ],
+        "challenge_hints": ["arkoselabs", "funcaptcha", "cf-turnstile", "verify you are human"],
+        "success_hints": ["what can i help with", "chatgpt"],
+        "distilled": 0,
+    },
+    "gemini": {
+        "key": "gemini",
+        "platform": "gemini",
+        "vertical": "ai",
+        "label": "Google Gemini Account SOP",
+        "start_url": "https://accounts.google.com/signup",
+        "steps": [
+            {"action": "navigate", "url": "{start_url}"},
+            {"action": "check_challenge"},
+            {
+                "action": "type_human",
+                "selector": "input[name='firstName'], input#firstName",
+                "value": "{first_name}",
+                "intent": "first name",
+            },
+            {
+                "action": "type_human",
+                "selector": "input[name='lastName'], input#lastName",
+                "value": "{last_name}",
+                "intent": "last name",
+            },
+            {
+                "action": "click_human",
+                "selector": "button[type='button'], button[jsname='LgbsSe']",
+                "intent": "next continue",
+            },
+            {"action": "check_challenge"},
+            {
+                "action": "type_human",
+                "selector": "input[type='password'], input[name='Passwd']",
+                "value": "{password}",
+                "intent": "password",
+            },
+            {"action": "check_challenge"},
+            {"action": "assert_success", "url_contains": "google.com", "text_contains": "welcome"},
+        ],
+        "challenge_hints": ["recaptcha", "verify your phone", "confirm you're not a robot"],
+        "success_hints": ["gemini.google.com", "myaccount.google.com", "welcome"],
+        "distilled": 0,
+    },
+    "perplexity": {
+        "key": "perplexity",
+        "platform": "perplexity",
+        "vertical": "ai",
+        "label": "Perplexity AI Account SOP",
+        "start_url": "https://www.perplexity.ai/",
+        "steps": [
+            {"action": "navigate", "url": "{start_url}"},
+            {"action": "check_challenge"},
+            {
+                "action": "click_human",
+                "selector": "button[data-testid='sign-up'], button:has-text('Sign up')",
+                "intent": "sign up",
+            },
+            {
+                "action": "type_human",
+                "selector": "input[type='email'], input[name='email']",
+                "value": "{email}",
+                "intent": "email",
+            },
+            {
+                "action": "click_human",
+                "selector": "button[type='submit']",
+                "intent": "continue with email",
+            },
+            {"action": "check_challenge"},
+            {
+                "action": "fetch_email_otp",
+                "selector": "input[name='code'], input[autocomplete='one-time-code']",
+                "expected_len": 6,
+                "timeout": 45,
+            },
+            {"action": "assert_success", "url_contains": "perplexity.ai", "text_contains": "perplexity"},
+        ],
+        "challenge_hints": ["cf-turnstile", "challenges.cloudflare.com", "just a moment"],
+        "success_hints": ["ask anything", "discover", "library"],
+        "distilled": 0,
+    },
+}

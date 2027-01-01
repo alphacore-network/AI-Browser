@@ -292,16 +292,29 @@ def serialize_profile(
     }
 
 
+def _safe_json_loads(raw: Any, default: Any) -> Any:
+    if not raw:
+        return default
+    if isinstance(raw, type(default)):
+        return raw
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, type(default)) else default
+    except (TypeError, ValueError):
+        return default
+
+
 def serialize_proxy(row: sqlite3.Row) -> dict[str, Any]:
     try:
         chromium_proxy_server(row)
         compatible = True
     except ValueError:
         compatible = False
+    keys = set(row.keys())
     return {
         "id": row["id"],
         "name": row["name"],
-        "group_name": (row["group_name"] if "group_name" in row.keys() else "") or "",
+        "group_name": (row["group_name"] if "group_name" in keys else "") or "",
         "protocol": row["protocol"],
         "host": row["host"],
         "port": row["port"],
@@ -316,6 +329,25 @@ def serialize_proxy(row: sqlite3.Row) -> dict[str, Any]:
         "latency_ms": row["latency_ms"],
         "status": row["status"],
         "last_checked_at": row["last_checked_at"],
+        "ipguard_run_id": (row["ipguard_run_id"] if "ipguard_run_id" in keys else "") or "",
+        "ipguard_verdict": (row["ipguard_verdict"] if "ipguard_verdict" in keys else "") or "",
+        "ipguard_score": row["ipguard_score"] if "ipguard_score" in keys else None,
+        "ipguard_dimensions": _safe_json_loads(
+            row["ipguard_dimensions_json"] if "ipguard_dimensions_json" in keys else "{}", {}
+        ),
+        "ipguard_l1_status": (row["ipguard_l1_status"] if "ipguard_l1_status" in keys else "") or "",
+        "ipguard_l2_status": (row["ipguard_l2_status"] if "ipguard_l2_status" in keys else "") or "",
+        "ipguard_l3_status": (row["ipguard_l3_status"] if "ipguard_l3_status" in keys else "") or "",
+        "ipguard_subnet24": (row["ipguard_subnet24"] if "ipguard_subnet24" in keys else "") or "",
+        "ipguard_asn": int(row["ipguard_asn"] or 0) if "ipguard_asn" in keys else 0,
+        "ipguard_mode_tag": (row["ipguard_mode_tag"] if "ipguard_mode_tag" in keys else "direct") or "direct",
+        "ipguard_platform_checks": _safe_json_loads(
+            row["ipguard_platform_checks_json"] if "ipguard_platform_checks_json" in keys else "{}", {}
+        ),
+        "ipguard_artifacts": _safe_json_loads(
+            row["ipguard_artifacts_json"] if "ipguard_artifacts_json" in keys else "[]", []
+        ),
+        "ipguard_checked_at": row["ipguard_checked_at"] if "ipguard_checked_at" in keys else None,
         "created_at": row["created_at"],
     }
 

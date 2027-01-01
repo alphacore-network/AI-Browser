@@ -1,0 +1,490 @@
+    <!-- ============ AI 注册中心 ============ -->
+    <section class="page" id="page-registration" data-page="registration">
+      <header class="page-head">
+        <div class="page-title">
+          <h1>AI 注册中心</h1>
+          <p>双轨 AI 自动化注册、全局一 IP 一号闸门、原料库与 Live View 人工接管队列</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn" type="button" id="regRefreshBtn">
+            <svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>
+            <span>刷新</span>
+          </button>
+          <button class="btn primary" type="button" id="regNewTaskBtn">
+            <svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>
+            <span>新建批量注册</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="reg-tabs-wrap">
+        <div class="st-tabs reg-tabs" id="regTabsBar" role="tablist" aria-label="AI 注册中心功能分区">
+          <button type="button" class="st-tab reg-tab active" id="regTabBtnTasks" role="tab" aria-selected="true" aria-controls="regTabTasks" data-reg-tab="tasks">任务队列</button>
+          <button type="button" class="st-tab reg-tab" id="regTabBtnTakeovers" role="tab" aria-selected="false" tabindex="-1" aria-controls="regTabTakeovers" data-reg-tab="takeovers">
+            <span>人工接管</span>
+            <span class="reg-tab-badge" id="regTakeoverTabBadge" hidden>0</span>
+          </button>
+          <button type="button" class="st-tab reg-tab" id="regTabBtnResources" role="tab" aria-selected="false" tabindex="-1" aria-controls="regTabResources" data-reg-tab="resources">原料库</button>
+          <button type="button" class="st-tab reg-tab" id="regTabBtnTemplates" role="tab" aria-selected="false" tabindex="-1" aria-controls="regTabTemplates" data-reg-tab="templates">SOP 模板</button>
+          <button type="button" class="st-tab reg-tab" id="regTabBtnAttribution" role="tab" aria-selected="false" tabindex="-1" aria-controls="regTabAttribution" data-reg-tab="attribution">归因看板</button>
+        </div>
+      </div>
+
+      <div class="scroll reg-scroll">
+        <section class="quota in-scroll reg-kpi-grid" id="regSummaryBar" aria-label="注册中心实时概览">
+          <div class="quota-card">
+            <div class="quota-top"><span class="quota-label">注册任务</span><span class="quota-meta">运行与排队</span></div>
+            <div class="quota-main"><div class="quota-value"><strong id="regKpiTasks">0</strong><span class="quota-limit" id="regKpiTasksSub">0 运行中</span></div></div>
+          </div>
+          <div class="quota-card">
+            <div class="quota-top"><span class="quota-label">待人工接管</span><span class="quota-meta">人机验证暂停</span></div>
+            <div class="quota-main"><div class="quota-value"><strong id="regKpiTakeovers">0</strong><span class="quota-limit" id="regKpiTakeoversSub">Live View 队列</span></div></div>
+          </div>
+          <div class="quota-card">
+            <div class="quota-top"><span class="quota-label">可用原料库存</span><span class="quota-meta">邮箱 / 接码 / 人设</span></div>
+            <div class="quota-main"><div class="quota-value"><strong id="regKpiResources">0</strong><span class="quota-limit" id="regKpiResourcesSub">0 邮箱 · 0 号码</span></div></div>
+          </div>
+          <div class="quota-card">
+            <div class="quota-top"><span class="quota-label">成功账号</span><span class="quota-meta">一 IP 一号锁定</span></div>
+            <div class="quota-main"><div class="quota-value"><strong id="regKpiSuccess">0</strong><span class="quota-limit" id="regKpiSuccessSub">共 0 次尝试</span></div></div>
+          </div>
+        </section>
+
+        <!-- Sub-Tab 1: 任务队列与批量发起 -->
+        <section class="reg-pane active" id="regTabTasks" role="tabpanel" aria-labelledby="regTabBtnTasks" data-reg-pane="tasks">
+          <div class="card reg-card">
+            <div class="reg-toolbar">
+              <label class="window-search reg-search">
+                <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+                <input type="search" class="input" id="regTaskSearch" placeholder="搜索任务名称、平台或模板…" aria-label="搜索注册任务">
+              </label>
+              <select class="select" id="regTaskStatusFilter" aria-label="按任务状态筛选" style="width:auto;min-width:120px">
+                <option value="all">全部状态</option>
+                <option value="running">运行中</option>
+                <option value="queued">排队中</option>
+                <option value="paused">已暂停</option>
+                <option value="completed">已完成</option>
+                <option value="cancelled">已取消</option>
+                <option value="failed">失败</option>
+              </select>
+              <span class="muted reg-count-text" id="regTasksCount">共 0 条</span>
+            </div>
+            <div class="reg-table-wrap">
+              <table class="grid reg-table" aria-label="批量注册任务列表">
+                <thead>
+                  <tr>
+                    <th scope="col">任务名称</th>
+                    <th scope="col">平台 / SOP 模板</th>
+                    <th scope="col">完成进度</th>
+                    <th scope="col">并发 / 风控策略</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="regTasksRows"></tbody>
+              </table>
+            </div>
+            <div class="panel-empty-clean" id="regTasksEmpty" hidden>
+              <span class="empty-badge"><svg class="i"><use href="#i-bolt"/></svg></span>
+              <strong>还没有批量注册任务</strong>
+              <span>先准备邮箱、接码手机与干净代理 IP，再点击右上角「新建批量注册」启动双轨 AI 注册</span>
+              <button class="btn small primary" type="button" id="regEmptyNewTaskBtn" style="margin-top:8px">新建批量注册</button>
+            </div>
+          </div>
+
+          <div class="card reg-card">
+            <div class="panel-head">
+              <span>最近注册尝试明细 <span class="panel-count" id="regAttemptsBadge">0</span></span>
+              <span class="muted" style="font-size:12px">实时追踪每个环境窗口、出口 IP 与步骤归因</span>
+            </div>
+            <div class="reg-table-wrap">
+              <table class="grid reg-table" aria-label="注册尝试明细列表">
+                <thead>
+                  <tr>
+                    <th scope="col">尝试 / 窗口</th>
+                    <th scope="col">平台</th>
+                    <th scope="col">出口 IP</th>
+                    <th scope="col">当前步骤 / 状态</th>
+                    <th scope="col">归因 / 备注</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="regAttemptsRows"></tbody>
+              </table>
+            </div>
+            <div class="panel-empty-clean" id="regAttemptsEmpty" hidden>
+              <span class="empty-badge"><svg class="i"><use href="#i-clock"/></svg></span>
+              <strong>暂无注册执行记录</strong>
+              <span>任务启动后将在此实时展示单窗尝试状态、已绑账号与出口 IP 锁定情况</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Sub-Tab 2: Live View 人工接管队列 -->
+        <section class="reg-pane" id="regTabTakeovers" role="tabpanel" aria-labelledby="regTabBtnTakeovers" data-reg-pane="takeovers" hidden>
+          <div class="card reg-card">
+            <div class="reg-toolbar">
+              <div class="reg-toolbar-copy">
+                <strong>Live View 人工接管队列</strong>
+                <span class="muted">检测到人机验证或风控挑战时立即暂停窗口等待人工处理，严禁自动破解验证码</span>
+              </div>
+              <select class="select" id="regTakeoverFilter" aria-label="按接管状态筛选" style="width:auto;min-width:120px">
+                <option value="pending">仅待处理</option>
+                <option value="all">全部记录</option>
+              </select>
+            </div>
+            <div class="reg-takeover-list" id="regTakeoversList"></div>
+            <div class="panel-empty-clean" id="regTakeoversEmpty" hidden>
+              <span class="empty-badge"><svg class="i"><use href="#i-shield"/></svg></span>
+              <strong>当前无需人工接管的窗口</strong>
+              <span>当目标站点触发 Turnstile / Arkose / 滑块或二次核验时，窗口会自动暂停并推送至此队列</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Sub-Tab 3: 原料库（邮箱 / 接码 / 人设） -->
+        <section class="reg-pane" id="regTabResources" role="tabpanel" aria-labelledby="regTabBtnResources" data-reg-pane="resources" hidden>
+          <div class="reg-res-subbar">
+            <div class="cx-seg" id="regResSubTabs" role="tablist" aria-label="原料库分类">
+              <button type="button" class="cx-seg-btn active" role="tab" aria-selected="true" data-reg-res="emails">邮箱池 <span class="reg-seg-cnt" id="regEmailsBadge">0</span></button>
+              <button type="button" class="cx-seg-btn" role="tab" aria-selected="false" data-reg-res="phones">接码手机池 <span class="reg-seg-cnt" id="regPhonesBadge">0</span></button>
+              <button type="button" class="cx-seg-btn" role="tab" aria-selected="false" data-reg-res="personas">地区人设库 <span class="reg-seg-cnt" id="regPersonasBadge">0</span></button>
+            </div>
+            <div class="reg-res-actions">
+              <button class="btn primary small" type="button" id="regOpenEmailImportBtn">
+                <svg class="i" aria-hidden="true"><use href="#i-import"/></svg>
+                <span>批量导入邮箱</span>
+              </button>
+              <button class="btn small" type="button" id="regOpenPhoneImportBtn">
+                <svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>
+                <span>导入接码手机号</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card reg-card reg-res-pane" id="regResEmailsPane" data-reg-res-pane="emails">
+            <div class="panel-head">
+              <span>邮箱原料池</span>
+              <span class="muted" style="font-size:12px">支持 IMAP / Microsoft Graph OAuth / 绑定 Webmail 窗口，密码加密存储</span>
+            </div>
+            <div class="reg-table-wrap">
+              <table class="grid reg-table" aria-label="邮箱原料池列表">
+                <thead>
+                  <tr>
+                    <th scope="col">邮箱地址</th>
+                    <th scope="col">收信方式</th>
+                    <th scope="col">主机 / 绑定窗口</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">已绑账号 / 平台</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="regEmailRows"></tbody>
+              </table>
+            </div>
+            <div class="panel-empty-clean" id="regEmailsEmpty" hidden>
+              <span class="empty-badge"><svg class="i"><use href="#i-at"/></svg></span>
+              <strong>邮箱池暂无可用账号</strong>
+              <span>点击「批量导入邮箱」粘贴邮箱与授权信息，注册时将自动租用并读取验证码</span>
+            </div>
+          </div>
+
+          <div class="card reg-card reg-res-pane" id="regResPhonesPane" data-reg-res-pane="phones" hidden>
+            <div class="panel-head">
+              <span>接码手机池</span>
+              <span class="muted" style="font-size:12px">复用 Webhook / 物理猫池 API / Twilio，按国家区号自动调度</span>
+            </div>
+            <div class="reg-table-wrap">
+              <table class="grid reg-table" aria-label="接码手机池列表">
+                <thead>
+                  <tr>
+                    <th scope="col">手机号码</th>
+                    <th scope="col">国家 / 地区</th>
+                    <th scope="col">接码渠道</th>
+                    <th scope="col">通道标识</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="regPhoneRows"></tbody>
+              </table>
+            </div>
+            <div class="panel-empty-clean" id="regPhonesEmpty" hidden>
+              <span class="empty-badge"><svg class="i"><use href="#i-key"/></svg></span>
+              <strong>接码手机池为空</strong>
+              <span>点击「导入接码手机号」添加支持接收短信验证码的号码</span>
+            </div>
+          </div>
+
+          <div class="card reg-card reg-res-pane" id="regResPersonasPane" data-reg-res-pane="personas" hidden>
+            <div class="panel-head">
+              <span>地区一致人设库</span>
+              <form class="reg-persona-form" id="regPersonaGenForm">
+                <select class="select" id="regPersonaCountry" aria-label="选择目标地区">
+                  <option value="US">美国 (US)</option>
+                  <option value="GB">英国 (GB)</option>
+                  <option value="JP">日本 (JP)</option>
+                  <option value="DE">德国 (DE)</option>
+                  <option value="FR">法国 (FR)</option>
+                  <option value="CA">加拿大 (CA)</option>
+                  <option value="AU">澳大利亚 (AU)</option>
+                  <option value="SG">新加坡 (SG)</option>
+                  <option value="KR">韩国 (KR)</option>
+                  <option value="TW">中国台湾 (TW)</option>
+                </select>
+                <input class="input" type="number" id="regPersonaCount" min="1" max="50" value="5" aria-label="生成数量" style="width:76px">
+                <button class="btn small primary" type="submit" id="regPersonaGenBtn">生成人设</button>
+              </form>
+            </div>
+            <div class="reg-table-wrap">
+              <table class="grid reg-table" aria-label="地区人设列表">
+                <thead>
+                  <tr>
+                    <th scope="col">姓名</th>
+                    <th scope="col">用户名候选</th>
+                    <th scope="col">地区 / 语言 / 时区</th>
+                    <th scope="col">生日 / 性别</th>
+                    <th scope="col">状态</th>
+                  </tr>
+                </thead>
+                <tbody id="regPersonaRows"></tbody>
+              </table>
+            </div>
+            <div class="panel-empty-clean" id="regPersonasEmpty" hidden>
+              <span class="empty-badge"><svg class="i"><use href="#i-user"/></svg></span>
+              <strong>暂无人设档案</strong>
+              <span>选择目标国家与数量，即可本地离线生成与出口 IP 地区一致的姓名、用户名和强密码</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Sub-Tab 4: SOP 模板 -->
+        <section class="reg-pane" id="regTabTemplates" role="tabpanel" aria-labelledby="regTabBtnTemplates" data-reg-pane="templates" hidden>
+          <div class="card reg-card">
+            <div class="reg-toolbar">
+              <div class="reg-toolbar-copy">
+                <strong>平台 SOP 自动化模板</strong>
+                <span class="muted">主轨按 SOP 确定性执行拟人点击与打字，异常步骤自动回退视觉/DOM 侧边 Agent</span>
+              </div>
+              <button class="btn small primary" type="button" id="regOpenTemplateModalBtn">
+                <svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>
+                <span>新建自定义模板</span>
+              </button>
+            </div>
+            <div class="reg-tpl-grid" id="regTemplatesList"></div>
+            <div class="panel-empty-clean" id="regTemplatesEmpty" hidden>
+              <span class="empty-badge"><svg class="i"><use href="#i-layers"/></svg></span>
+              <strong>暂无 SOP 模板</strong>
+              <span>可点击「新建自定义模板」定义注册流程步骤 JSON</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Sub-Tab 5: 归因看板（M4 挂载槽位） -->
+        <section class="reg-pane" id="regTabAttribution" role="tabpanel" aria-labelledby="regTabBtnAttribution" data-reg-pane="attribution" hidden>
+          <div id="regAttributionPanel">
+            <div class="card reg-card">
+              <div class="panel-empty-clean" style="padding:40px 20px">
+                <span class="empty-badge"><svg class="i"><use href="#i-spark"/></svg></span>
+                <strong>供应商 / /24 网段 / ASN 归因看板</strong>
+                <span>将在 M4 汇总各代理供应商、/24 子网、ASN 与目标平台的注册成功率、验证码触发率与风控归因统计</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 新建批量注册任务弹窗 -->
+      <dialog class="mask" id="regTaskModal" aria-labelledby="regTaskModalTitle">
+        <div class="modal" style="width:min(540px, 94vw)">
+          <div class="head">
+            <span id="regTaskModalTitle">新建批量注册任务</span>
+            <button class="x" type="button" data-close="regTaskModal" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+          </div>
+          <form id="regTaskForm">
+            <div class="body single reg-modal-body">
+              <div class="field">
+                <label for="regTaskName">任务名称</label>
+                <input class="input" id="regTaskName" required placeholder="例如 美区 Claude 批量注册 · 01">
+              </div>
+              <div class="reg-form-grid">
+                <div class="field">
+                  <label for="regTaskPlatform">目标平台</label>
+                  <select class="select" id="regTaskPlatform">
+                    <option value="claude">Claude</option>
+                    <option value="chatgpt">ChatGPT</option>
+                    <option value="gemini">Gemini</option>
+                    <option value="perplexity">Perplexity</option>
+                    <option value="x">X (Twitter)</option>
+                    <option value="tiktok">TikTok</option>
+                    <option value="instagram">Instagram</option>
+                    <option value="reddit">Reddit</option>
+                    <option value="youtube">YouTube</option>
+                    <option value="github">GitHub</option>
+                    <option value="amazon">Amazon</option>
+                    <option value="etsy">Etsy</option>
+                    <option value="shopify">Shopify</option>
+                    <option value="stripe">Stripe</option>
+                    <option value="paypal">PayPal</option>
+                    <option value="custom">自定义通用流程</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="regTaskTemplateKey">SOP 模板</label>
+                  <select class="select" id="regTaskTemplateKey"></select>
+                </div>
+                <div class="field">
+                  <label for="regTaskTargetCount">目标注册数量</label>
+                  <input class="input" type="number" id="regTaskTargetCount" min="1" max="100" value="3">
+                </div>
+                <div class="field">
+                  <label for="regTaskMaxConc">最大并发窗口数</label>
+                  <input class="input" type="number" id="regTaskMaxConc" min="1" max="20" value="3">
+                </div>
+                <div class="field">
+                  <label for="regTaskTimeoutSec">接管超时秒数</label>
+                  <input class="input" type="number" id="regTaskTimeoutSec" min="30" max="3600" value="300">
+                </div>
+                <div class="field reg-checkbox-field">
+                  <label class="reg-check-label" for="regTaskAutoRetry">
+                    <input type="checkbox" id="regTaskAutoRetry" checked>
+                    <span>风控隔离后自动换干净 IP 重试</span>
+                  </label>
+                </div>
+              </div>
+              <div class="hint">任务启动前将强制校验 IPGuard 平台预检与全局一 IP 一号账本；遇验证码自动暂停并推送至 Live View 人工接管。</div>
+            </div>
+            <div class="foot">
+              <button class="btn" type="button" data-close="regTaskModal">取消</button>
+              <button class="btn primary" type="submit" id="regTaskSubmitBtn">启动注册任务</button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+
+      <!-- 批量导入邮箱弹窗 -->
+      <dialog class="mask" id="regEmailImportModal" aria-labelledby="regEmailImportTitle">
+        <div class="modal" style="width:min(560px, 94vw)">
+          <div class="head">
+            <span id="regEmailImportTitle">批量导入邮箱原料</span>
+            <button class="x" type="button" data-close="regEmailImportModal" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+          </div>
+          <form id="regEmailImportForm">
+            <div class="body single reg-modal-body">
+              <div class="reg-form-grid">
+                <div class="field">
+                  <label for="regEmailProvider">默认收信方式</label>
+                  <select class="select" id="regEmailProvider">
+                    <option value="imap">IMAP 协议收信</option>
+                    <option value="microsoft_graph">Microsoft Graph OAuth</option>
+                    <option value="webmail_profile">绑定 Webmail 浏览器窗口</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="regEmailImapHost">默认 IMAP 主机（可选）</label>
+                  <input class="input" id="regEmailImapHost" dir="ltr" spellcheck="false" placeholder="imap.gmail.com">
+                </div>
+                <div class="field">
+                  <label for="regEmailImapPort">默认 IMAP 端口</label>
+                  <input class="input" type="number" id="regEmailImapPort" min="1" max="65535" value="993">
+                </div>
+              </div>
+              <div class="field">
+                <label for="regEmailLines">批量邮箱列表（每行一条：邮箱|密码|IMAP主机|端口|OAuth刷新令牌|Webmail窗口ID）</label>
+                <textarea class="input mono" id="regEmailLines" rows="6" dir="ltr" spellcheck="false" required placeholder="alice@example.com|secret123|imap.example.com|993&#10;bob@outlook.com|pass456|outlook.office365.com|993"></textarea>
+              </div>
+            </div>
+            <div class="foot">
+              <button class="btn" type="button" data-close="regEmailImportModal">取消</button>
+              <button class="btn primary" type="submit" id="regEmailImportSubmit">确认导入</button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+
+      <!-- 批量导入接码手机号弹窗 -->
+      <dialog class="mask" id="regPhoneImportModal" aria-labelledby="regPhoneImportTitle">
+        <div class="modal" style="width:min(520px, 94vw)">
+          <div class="head">
+            <span id="regPhoneImportTitle">批量导入接码手机号</span>
+            <button class="x" type="button" data-close="regPhoneImportModal" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+          </div>
+          <form id="regPhoneImportForm">
+            <div class="body single reg-modal-body">
+              <div class="reg-form-grid">
+                <div class="field">
+                  <label for="regPhoneCountry">默认国家代码</label>
+                  <input class="input" id="regPhoneCountry" dir="ltr" value="US" maxlength="8" placeholder="US">
+                </div>
+                <div class="field">
+                  <label for="regPhoneProviderType">接码通道类型</label>
+                  <select class="select" id="regPhoneProviderType">
+                    <option value="webhook">Webhook 推送</option>
+                    <option value="custom_api">物理猫池 / 自定义 HTTP API</option>
+                    <option value="twilio">Twilio</option>
+                    <option value="plugin">扩展 Provider 插件</option>
+                  </select>
+                </div>
+                <div class="field" style="grid-column:1 / -1">
+                  <label for="regPhoneProviderRef">通道引用 / 网关标识（可选）</label>
+                  <input class="input mono" id="regPhoneProviderRef" dir="ltr" spellcheck="false" placeholder="pool-us-01">
+                </div>
+              </div>
+              <div class="field">
+                <label for="regPhoneLines">手机号列表（每行一条 E.164 号码，或 号码|国家|渠道|通道标识）</label>
+                <textarea class="input mono" id="regPhoneLines" rows="5" dir="ltr" spellcheck="false" required placeholder="+14155550101&#10;+14155550102|US|webhook|pool-us-01"></textarea>
+              </div>
+            </div>
+            <div class="foot">
+              <button class="btn" type="button" data-close="regPhoneImportModal">取消</button>
+              <button class="btn primary" type="submit" id="regPhoneImportSubmit">确认导入</button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+
+      <!-- 新建自定义 SOP 模板弹窗 -->
+      <dialog class="mask" id="regTemplateModal" aria-labelledby="regTemplateModalTitle">
+        <div class="modal" style="width:min(560px, 94vw)">
+          <div class="head">
+            <span id="regTemplateModalTitle">新建自定义 SOP 模板</span>
+            <button class="x" type="button" data-close="regTemplateModal" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+          </div>
+          <form id="regTemplateForm">
+            <div class="body single reg-modal-body">
+              <div class="reg-form-grid">
+                <div class="field">
+                  <label for="regTplKey">模板标识 Key</label>
+                  <input class="input mono" id="regTplKey" dir="ltr" spellcheck="false" required placeholder="custom_portal_v1">
+                </div>
+                <div class="field">
+                  <label for="regTplName">模板名称</label>
+                  <input class="input" id="regTplName" required placeholder="例如 通用邮箱注册流程">
+                </div>
+                <div class="field">
+                  <label for="regTplPlatform">适用平台</label>
+                  <input class="input mono" id="regTplPlatform" dir="ltr" spellcheck="false" required value="custom" placeholder="custom">
+                </div>
+                <div class="field">
+                  <label for="regTplVertical">所属领域</label>
+                  <select class="select" id="regTplVertical">
+                    <option value="ai">AI 服务</option>
+                    <option value="social">社媒与内容</option>
+                    <option value="ecommerce">电商与支付</option>
+                    <option value="custom">通用自定义</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="regTplStepsJson">SOP 步骤定义 (JSON 数组)</label>
+                <textarea class="input mono" id="regTplStepsJson" rows="6" dir="ltr" spellcheck="false" required>[{"action":"navigate","url":"https://example.com/signup"},{"action":"type_human","selector":"input[type=email]","value":"{email}"},{"action":"click_human","selector":"button[type=submit]"}]</textarea>
+              </div>
+            </div>
+            <div class="foot">
+              <button class="btn" type="button" data-close="regTemplateModal">取消</button>
+              <button class="btn primary" type="submit" id="regTplSubmitBtn">保存模板</button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+    </section>

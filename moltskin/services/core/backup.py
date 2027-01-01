@@ -514,6 +514,18 @@ def _migrate_all_secrets(
                 if changed:
                     conn.execute(f"UPDATE vault_items SET {col}=? WHERE id=?", (new_val, vid))
 
+    if "reg_emails" in tables:
+        rcols = {row[1] for row in conn.execute("PRAGMA table_info(reg_emails)")}
+        for col in ("password_enc", "oauth_enc"):
+            if col not in rcols:
+                continue
+            for rid, raw_val in conn.execute(
+                f"SELECT id, {col} FROM reg_emails WHERE {col} IS NOT NULL AND {col} != ''"
+            ):
+                new_val, changed = _migrate_cipher_string(raw_val, backup_key, target_key=target_key)
+                if changed:
+                    conn.execute(f"UPDATE reg_emails SET {col}=? WHERE id=?", (new_val, rid))
+
     if "settings" in tables:
         for skey, raw_val in conn.execute("SELECT key, value FROM settings WHERE value LIKE '%enc:v1:%'"):
             try:

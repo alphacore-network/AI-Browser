@@ -875,7 +875,7 @@ function go(page) {
   const fromDrawer = mobileNav.open;
   if (fromDrawer) mobileNav.close();
   state.page = page;
-  const pageTitles = { windows: "浏览器窗口", trash: "回收站", proxies: "代理 IP", vault: "密码保险箱", extensions: "扩展中心", schedules: "定时任务", logs: "操作日志", settings: "设置", help: "使用帮助" };
+  const pageTitles = { windows: "浏览器窗口", trash: "回收站", proxies: "代理 IP", vault: "密码保险箱", extensions: "扩展中心", registration: "AI 注册中心", schedules: "定时任务", logs: "操作日志", settings: "设置", help: "使用帮助" };
   document.title = "Moltskin";
   document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.dataset.page === page));
   document.querySelectorAll(".nav-item").forEach((n) => {
@@ -896,6 +896,7 @@ function go(page) {
   if (page === "schedules") { renderSchedules(); loadSchedules(); }
   if (typeof window.syncWorkspaceModeForPage === "function") window.syncWorkspaceModeForPage(page);
   if (page === "memory-pool" && typeof window.loadMemoryPool === "function") window.loadMemoryPool();
+  if (page === "registration" && typeof window.loadRegistrationPage === "function") window.loadRegistrationPage();
   for (const [hookPage, hook] of _pageHooks.entries()) {
     if (hookPage === page) hook.open?.();
     else hook.leave?.();

@@ -28,7 +28,7 @@ _VALID_MODES = ("webhook", "custom_api", "twilio")
 
 _PHONE_EXTRACT_RE = re.compile(r"\+?[0-9][0-9\-\s()]{5,18}[0-9]")
 _SMS_EXTRA_CONTEXT_RE = re.compile(
-    r"(分钟内有效|秒内有效|请勿泄露|切勿告知|打死不要告诉|valid\s+for|expires?\s+in|do\s+not\s+share|don't\s+share|^\s*【[^】]{1,20}】)",
+    r"(分钟内有效|秒内有效|请勿泄露|切勿告知|打死不要告诉|valid\s+for|expires?\s+in|do\s+not\s+share|don't\s+share|^\s*【[^】]{1,20}】|\b(?:code|otp|pin)\s*[:：#])",
     re.IGNORECASE,
 )
 

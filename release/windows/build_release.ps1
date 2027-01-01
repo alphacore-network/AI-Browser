@@ -160,6 +160,33 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($IconPath) -and (Test-Path $IconPath)) {
         Copy-Item -Force $IconPath (Join-Path $BundleDir "moltskin.ico")
     }
+
+    # Bundle Go IPGuard Sidecar (ipguard-engine.exe) for windows/amd64
+    $BundleBinDir = Join-Path $BundleDir "bin"
+    New-Item -ItemType Directory -Force -Path $BundleBinDir | Out-Null
+    $TargetSidecar = Join-Path $BundleBinDir "ipguard-engine.exe"
+    $GoCmd = Get-Command "go" -ErrorAction SilentlyContinue
+    if ($GoCmd) {
+        Write-Host "    Building ipguard-engine.exe for windows/amd64..." -ForegroundColor Cyan
+        & python "scripts\build_ipguard_engine.py" --target "windows/amd64" --out-dir $BundleBinDir
+        if ($LASTEXITCODE -ne 0) { throw "build_ipguard_engine.py failed" }
+    } else {
+        $PrebuiltCandidates = @(
+            (Join-Path $RepoRoot "dist\ipguard-engine\ipguard-engine-windows-amd64.exe"),
+            (Join-Path $RepoRoot "ipguard\bin\ipguard-engine.exe"),
+            (Join-Path $RepoRoot "bin\ipguard-engine.exe")
+        )
+        $PrebuiltSidecar = $PrebuiltCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($PrebuiltSidecar) {
+            Write-Host "    Using prebuilt ipguard-engine.exe: $PrebuiltSidecar" -ForegroundColor Cyan
+            Copy-Item -Force $PrebuiltSidecar $TargetSidecar
+        } else {
+            Write-Warning "Go toolchain not found and no prebuilt windows/amd64 ipguard-engine.exe found; bundling without sidecar binary."
+        }
+    }
+    if (Test-Path $TargetSidecar) {
+        Invoke-MoltskinSign -FilePath $TargetSidecar
+    }
 } finally {
     Pop-Location
 }

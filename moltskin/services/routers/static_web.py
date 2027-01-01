@@ -166,18 +166,18 @@ I18N_LANGS = frozenset({
     "de", "es", "fr", "it", "pl", "tr", "id", "fa", "ar",
 })
 STYLE_FILES = frozenset({
-    "tokens", "layout", "modals", "agent", "settings", "rtl",
+    "tokens", "layout", "modals", "agent", "settings", "registration", "rtl",
 })
 JS_FILES = frozenset({
     "core", "profiles", "profiles-list", "profiles-actions", "profiles-batch-ops", "profiles-trash", "profiles-batch",
     "table-import",
-    "proxies-probe", "proxies", "proxies-quick-modal", "proxies-preproxy",
+    "proxies-probe", "proxies-ipguard", "proxies", "proxies-quick-modal", "proxies-preproxy",
     "proxies-bulk-import", "profiles-quick-org",
     "logs", "settings-kernels-updates", "settings-ai-security", "settings",
     "extensions-center", "local-dir-import", "cookies-schedules", "dashboard-runtime",
     "team-sync",
     "social-suite", "agent-state", "agent-monitor", "agent-history", "agent-provider-hub", "agent-cards", "agent",
-    "agent-local-skills", "live-view", "workspaces",
+    "agent-local-skills", "live-view", "workspaces", "registration", "reg-attribution",
     "i18n-patterns", "appearance-usage",
 })
 

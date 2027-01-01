@@ -57,7 +57,7 @@
 - **Zero-Extension Native Chrome Translate**: Built-in address-bar and right-click full-page translation (**Replace** or **Bilingual** view) with local SQLite caching, routed strictly through each window's bound proxy without altering `navigator.language` or `Accept-Language`.
 - **Batch Operations & 1-Click Migration**: Batch proxy/tag/startup/cache tools, extension auto-mount, local encrypted credential Vault with 2FA TOTP autofill, multi-window Synchronizer, Excel/CSV/AdsPower/BitBrowser import, and AdsPower / BitBrowser Local API compatibility bridges.
 - **Built-In & External AI Control**: Multi-provider API switcher (`Import API-Key`) and Side Agent with human-approval gates for sensitive actions, plus `moltskin-browser` CLI, `moltskin-mcp`, and 3-line Playwright / `browser-use` / Stagehand CDP integration.
-- **100% Local-First & Permanently Free**: FastAPI local daemon on `127.0.0.1` (`23 Modular APIRouters`) backed by SQLite WAL and OS Keychain / Windows DPAPI secret encryption — no cloud account, no telemetry, and no paid tiers or in-app purchases.
+- **100% Local-First & Permanently Free**: FastAPI local daemon on `127.0.0.1` (`25 Modular APIRouters`) backed by SQLite WAL and OS Keychain / Windows DPAPI secret encryption — no cloud account, no telemetry, and no paid tiers or in-app purchases.
 
 ---
 
@@ -116,7 +116,7 @@ Connect **Antigravity**, **Claude Code**, **Codex**, **DeepSeek Harness (`dsh`)*
 To reuse your own `SKILL.md` files in the built-in Side Agent, open **Local skills** beside the message box. Choose a repository or paste its path, scan it, select trusted skills and save. Start a message with `$weekly-report` to use that skill explicitly. [Local skill format, model visibility and limits](docs/API.md#local-side-agent-skills)
 
 <details>
-<summary><strong>Codex / Cursor Config &amp; Built-In MCP Tools (75)</strong></summary>
+<summary><strong>Codex / Cursor Config &amp; Built-In MCP Tools (82)</strong></summary>
 
 ```toml
 # OpenAI Codex (~/.codex/config.toml)
@@ -136,6 +136,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 | **Page Control via CDP (24)** | `list_pages`, `new_page`, `open_or_reuse_tab`, `activate_page`, `close_page`, `navigate_page`, `navigate_history`, `wait_for_page`, `snapshot_page`, `run_browser_steps`, `move_mouse`, `click_page`, `hover_page`, `drag_page`, `scroll_page`, `fill_page`, `press_key`, `handle_dialog`, `upload_file_to_page`, `download_click`, `capture_network_json`, `evaluate_page`, `screenshot_page`, `default_browser_status` |
 | **Credentials, Social, Sync & Bookmarks (13)** | `get_profile_totp`, `autofill_profile_login`, `paste_as_human`, `arrange_windows`, `broadcast_windows`, `warmup_profile`, `manage_bookmarks`, `stage_social_media`, `schedule_social_post`, `fanout_social_post`, `batch_schedule_social_posts`, `list_social_calendar`, `run_social_calendar_task` |
 | **State, Extensions & Schedules (15)** | `get_cookies`, `set_cookies`, `copy_cookies`, `sync_profile_state`, `list_extensions`, `set_profile_extensions`, `list_schedules`, `create_schedule`, `update_schedule`, `delete_schedule`, `run_schedule`, `list_groups`, `create_group`, `list_tags`, `stats` |
+| **IPGuard & AI Registration (7)** | `ipguard_check_proxy`, `ipguard_list_ledger`, `reg_import_resources`, `reg_create_task`, `reg_task_status`, `reg_resolve_takeover`, `reg_attribution_report` |
 
 </details>
 
@@ -147,7 +148,7 @@ command = "/path/to/Moltskin-Browser/.venv/bin/moltskin-mcp"
 | :--- | :--- | :--- |
 | **Official Website & Tutorials** | Product overview, visual walkthroughs & step-by-step multi-account / AI tutorials | [moltskin.org](https://moltskin.org/en/) · [中文官网](https://moltskin.org/zh/) · [Tutorials](https://moltskin.org/en/tutorials/) |
 | **AI Agent Playbook** | Zero-GUI bootstrap, programmatic profile/proxy/2FA setup & multi-window posting templates | [docs/AI_QUICKSTART.md](docs/AI_QUICKSTART.md) · [`SKILL.md`](skills/moltskin-browser/SKILL.md) · [`llms.txt`](llms.txt) |
-| **Architecture & API** | 3-layer local service (`23 modular FastAPI domain APIRouters`), REST API, CLI & Open-Core plugins | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/API.md](docs/API.md) · [docs/cli-reference.md](docs/cli-reference.md) |
+| **Architecture & API** | 3-layer local service (`25 modular FastAPI domain APIRouters`), REST API, CLI & Open-Core plugins | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/API.md](docs/API.md) · [docs/cli-reference.md](docs/cli-reference.md) |
 | **Chromium C++ Kernel** | Standalone bare-kernel flags (`--moltskin-*` / `moltskin kernel-args`), 10 C++ patches, surface map & build guide | [Standalone Kernel Guide](docs/KERNEL_STANDALONE.md) · [chromium/README.md](chromium/README.md) · [Coverage](chromium/fingerprint-coverage.md) · [SLA](chromium/UPSTREAM_SLA.md) |
 | **Verification & Security** | Local self-check (`python3 scripts/verify_moltskin.py`), verification reports, benchmarks & threat model | [docs/VERIFICATION.md](docs/VERIFICATION.md) · [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · [SECURITY.md](SECURITY.md) |
 | **Release History** | Full version history and upgrade notes | [CHANGELOG.md](CHANGELOG.md) |

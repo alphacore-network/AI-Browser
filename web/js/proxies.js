@@ -161,7 +161,7 @@ function renderProxies() {
   const group = $("proxyGroupFilter")?.value || "all";
   const proto = $("proxyProtoFilter")?.value || "all";
   const status = $("proxyStatusFilter").value;
-  const matched = list.filter((p) => {
+  let matched = list.filter((p) => {
     const g = String(p.group_name || "").trim();
     const grpOk = group === "all" || (group === "__none__" ? !g : g === group);
     return (
@@ -171,6 +171,9 @@ function renderProxies() {
       (!query || [p.name, p.group_name, `${p.protocol}://${p.host}:${p.port}`, p.exit_ip].some((v) => v?.toLowerCase().includes(query)))
     );
   });
+  if (typeof filterAndGroupProxiesForIpguard === "function") {
+    matched = filterAndGroupProxiesForIpguard(matched);
+  }
   $("proxyTotal").textContent = list.length;
   $("proxyAvailable").textContent = list.filter(p => p.status === "ok" || p.status === "slow").length;
   const failedCnt = list.filter(p => p.status === "failed").length;
@@ -185,7 +188,10 @@ function renderProxies() {
   $("checkAllProxies").hidden = !list.length;
   $("checkAllProxies").disabled = !list.length || $("checkAllProxies").getAttribute("aria-busy") === "true";
   syncProxyBatchBar(matched);
-  $("proxyRows").innerHTML = matched.map(p => {
+  $("proxyRows").innerHTML = matched.map((p, idx) => {
+    const subnetHdr = typeof renderProxySubnetRowHeader === "function"
+      ? renderProxySubnetRowHeader(p, idx > 0 ? matched[idx - 1] : null)
+      : "";
     const endpoint = `${p.protocol}://${p.host}:${p.port}${p.has_ssh_key ? " · 私钥" : ""}`;
     const usedCnt = Number(p.used_by || 0);
     const conflictPlats = (() => {
@@ -213,13 +219,13 @@ function renderProxies() {
     const metaBadges = (grpBadge || relayBadge)
       ? `<div class="proxy-tags-row">${grpBadge}${relayBadge}</div>`
       : "";
-    return `<tr class="${_proxySelected.has(p.id) ? "selected" : ""}" data-proxy-id="${esc(p.id)}">
+    const rowHtml = `<tr class="${_proxySelected.has(p.id) ? "selected" : ""}" data-proxy-id="${esc(p.id)}">
     <td class="col-select"><input type="checkbox" data-proxy-select="${esc(p.id)}" ${_proxySelected.has(p.id) ? "checked" : ""} aria-label="选择代理 ${esc(p.name)}"></td>
     <td class="proxy-id-cell"><div class="proxy-identity">${badgeHtml}<div class="proxy-lines"><strong title="${esc(p.name)}">${esc(p.name)}</strong>
       <span class="mono proxy-detail" title="${esc(endpoint)}">${esc(endpoint)}</span>${metaBadges}</div></div></td>
     <td class="proxy-exit-cell" data-label="出口 IP / 地区"><div class="proxy-lines"><span class="mono">${esc(p.exit_ip || "—")}</span>
       ${countryTxt ? `<span class="proxy-detail">${esc(countryTxt)}</span>` : ""}</div></td>
-    <td class="proxy-purity-cell" data-label="IP 类型 / 纯净度">${renderIpPurityBadgeHtml(p)}</td>
+    <td class="proxy-purity-cell" data-label="IP 类型 / 纯净度">${renderIpPurityBadgeHtml(p)}${typeof renderProxyIpguardCell === "function" ? renderProxyIpguardCell(p) : ""}</td>
     <td class="proxy-state-cell"><div class="proxy-lines"><div class="proxy-state-inline"><span class="proxy-status ${esc(p.status)}">${esc(PROXY_STATUS[p.status] || p.status)}</span></div>
       ${p.latency_ms != null ? `<span class="mono proxy-detail">${esc(p.latency_ms)} ms</span>` : ""}</div></td>
     <td class="proxy-use-cell" data-label="绑定环境"><span class="proxy-use-pill ${usedCnt ? "" : "zero"}">${usedCnt ? `${usedCnt} 窗口` : "0"}</span>${riskBadge}</td>
@@ -232,7 +238,9 @@ function renderProxies() {
       <button class="icon-btn danger" data-proxy-del="${p.id}" title="删除代理" aria-label="删除代理">${icon("trash")}</button>
     </div></td>
   </tr>`;
+    return subnetHdr + rowHtml;
   }).join("");
+  if (typeof syncProxyIpguardUi === "function") syncProxyIpguardUi();
 }
 
 $("proxySearch").oninput = renderProxies;
@@ -599,6 +607,9 @@ $("checkAllProxies").onclick = async (e) => {
 
 async function refreshProxies() {
   state.proxies = await api("/proxies");
+  if (typeof refreshIpguardState === "function") {
+    await refreshIpguardState({ silent: true });
+  }
   renderProxies();
   fillSelects();
   setNavBadge("navProxies", state.proxies.length);

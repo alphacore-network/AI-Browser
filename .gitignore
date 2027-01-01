@@ -29,3 +29,9 @@ dist/
 
 # optional local Open-Core extensions (kept in independent private repos)
 /extensions/
+
+# ipguard go sidecar
+ipguard/bin/
+ipguard/*.exe
+data/ipguard.db*
+data/ipguard-artifacts/

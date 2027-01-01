@@ -455,12 +455,20 @@
       return;
     }
     tiState.busy = true;
+    let ownsBusy = true;
     _updateCommitButton();
     try {
       const fd = _buildFormData(true);
       fd.append("excluded_rows", JSON.stringify([...tiState.excluded]));
       const res = await _postTableForm("/import/table/commit", fd);
       tiState.result = res;
+      const localRoot = ($("tiLocalRootDir")?.value || "").trim();
+      const willSyncLocal = Boolean(localRoot && typeof window.runBatchLocalDirImport === "function");
+      if (!willSyncLocal) {
+        tiState.busy = false;
+        ownsBusy = false;
+        _updateCommitButton();
+      }
       _renderStep3(res);
       _setStep(3);
       let importMsg = `已批量导入 ${res.created || 0} 个浏览器窗口`;
@@ -474,15 +482,16 @@
         typeof refresh === "function" ? refresh({ silent: true }) : Promise.resolve(),
         typeof refreshProxies === "function" ? refreshProxies() : Promise.resolve(),
       ]);
-      const localRoot = ($("tiLocalRootDir")?.value || "").trim();
-      if (localRoot && typeof window.runBatchLocalDirImport === "function") {
+      if (willSyncLocal) {
         await _runStep3LocalDirSync(localRoot, res);
       }
     } catch (err) {
       _showError("tiStep2Error", err.message);
     } finally {
-      tiState.busy = false;
-      _updateCommitButton();
+      if (ownsBusy) {
+        tiState.busy = false;
+        _updateCommitButton();
+      }
     }
   }
 

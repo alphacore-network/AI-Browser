@@ -88,6 +88,8 @@ _GLOBAL_ROUTES_DENIED_FOR_PROFILE_ACL = frozenset({
 # Path-bound profile sub-routes below these prefixes are explicitly excluded in `_is_path_bound_profile_route`.
 _UNCONDITIONAL_GLOBAL_MUTATION_PREFIXES = (
     "/api/v1/proxies",
+    "/api/v1/ipguard",
+    "/api/v1/registration",
     "/api/v1/network",
     "/api/v1/groups",
     "/api/v1/schedules",
@@ -453,6 +455,10 @@ def is_external_secret_route(method: str, path: str) -> bool:
         return True
     if path in ("/api/v1/sms-inbox/config", "/api/v1/sms-inbox/rotate-secret", "/api/v1/sms-inbox/messages"):
         return True
+    if _path_matches_prefix(path, "/api/v1/registration/emails") or _path_matches_prefix(
+        path, "/api/v1/registration/phones"
+    ):
+        return True
     if _path_matches_prefix(path, "/api/v1/backup"):
         return True
     if path in ("/api/v1/security/rotate-key", "/api/v1/security/reset-key"):
@@ -468,6 +474,8 @@ def is_external_secret_route(method: str, path: str) -> bool:
     if path in ("/api/v1/agent/test", "/api/v1/agent/fetch-models"):
         return True
     if path == "/api/v1/settings" and m in ("PUT", "PATCH"):
+        return True
+    if _path_matches_prefix(path, "/api/v1/ipguard/config") or path == "/api/v1/ipguard/sidecar/restart":
         return True
     return False
 
@@ -534,6 +542,15 @@ def check_external_ai_guard(
                     )
                 )
                 or ((method or "GET").upper() == "POST" and path == "/api/v1/ai-web/export")
+                or (
+                    (method or "GET").upper() == "GET"
+                    and "vault" in auth_ctx.scopes
+                    and not auth_ctx.profile_ids
+                    and (
+                        _path_matches_prefix(path, "/api/v1/registration/emails")
+                        or _path_matches_prefix(path, "/api/v1/registration/phones")
+                    )
+                )
             )
         )
         if not is_programmatic_scoped_exception:
@@ -644,6 +661,9 @@ def required_scope_for_request(method: str, path: str) -> str:
     if (
         _path_matches_prefix(path, "/api/v1/auth/tokens")
         or _path_matches_prefix(path, "/api/v1/security")
+        or _path_matches_prefix(path, "/api/v1/ipguard/config")
+        or path == "/api/v1/ipguard/sidecar/restart"
+        or (_path_matches_prefix(path, "/api/v1/ipguard/ledger") and not is_read)
         or _path_matches_prefix(path, "/api/v1/backup")
         or path in ("/api/v1/sync/config", "/api/v1/sync/test", "/api/v1/sync/now")
         or _path_matches_prefix(path, "/api/v1/sync/invite")
@@ -672,6 +692,8 @@ def required_scope_for_request(method: str, path: str) -> str:
         _path_matches_prefix(path, "/api/v1/vault")
         or _path_matches_prefix(path, "/api/v1/email-otp")
         or _path_matches_prefix(path, "/api/v1/sms-inbox")
+        or _path_matches_prefix(path, "/api/v1/registration/emails")
+        or _path_matches_prefix(path, "/api/v1/registration/phones")
         or "/credentials" in path
         or "/totp" in path
         or path.endswith("/autofill")
@@ -750,6 +772,8 @@ def required_scope_for_request(method: str, path: str) -> str:
             "/api/v1/ai-web",
             "/api/v1/ecommerce",
             "/api/v1/proxies",
+            "/api/v1/ipguard",
+            "/api/v1/registration",
             "/api/v1/groups",
             "/api/v1/memory-pool",
             "/api/v1/agent/memories",
